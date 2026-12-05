@@ -94,6 +94,11 @@ def _serialize_tx(row: ReadTxProjection, category_name: str | None) -> dict[str,
         "native_amount": row.native_amount,
         "exclude_from_stats": bool(row.exclude_from_stats),
         "exclude_from_budget": bool(row.exclude_from_budget),
+        # 报销与承担成员(M5):让 AI 解释数字时能看出这笔已被报销/垫付,
+        # 而不是自己反推。支出统计口径见 analyze_transactions 的 calculation。
+        "reimbursement_status": int(row.reimbursement_status or 0),
+        "reimbursed_amount": float(row.reimbursed_amount or 0),
+        "member_sync_id": row.member_sync_id,
         "created_by_user_id": row.created_by_user_id,
         "last_edited_by_user_id": row.last_edited_by_user_id,
     }
@@ -428,6 +433,7 @@ def get_analytics_summary(
                     calculation=dict(currency="ledger base; native_amount falls back to amount",
                                      exclude_from_stats=True, month_start_day=led.month_start_day,
                                      tz_offset_minutes=tz_offset_minutes,
+                                     reimbursement="expense counts reimbursement net (status 1 → 0, status 2 → max(0, amount - reimbursed))",
                                      refund_policy="income and expense stay separate; no inferred refund pairing"))
 
 

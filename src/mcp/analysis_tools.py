@@ -68,6 +68,23 @@ def filtered_query(ledger, filters, time_zone):
     return query
 
 
+def _reimbursement_net_expense(row, native: float) -> float:
+    """支出按报销口径折算(M5),与 read 路由的 expense_net_amount() 同一规则:
+
+    报销中(1) = 0(垫付未收回,不占当期支出)
+    已报销(2) = max(0, 原额 - 实收)
+    其余     = 原额
+
+    只作用于 expense;income 的统计开关由 exclude_from_stats 控制。
+    """
+    status = int(getattr(row, "reimbursement_status", 0) or 0)
+    if status == 1:
+        return 0.0
+    if status == 2:
+        return max(0.0, native - float(getattr(row, "reimbursed_amount", 0.0) or 0.0))
+    return native
+
+
 def analyze_transactions(
     user: User,
     ledger_id: str,
@@ -125,6 +142,9 @@ def analyze_transactions(
                 amount = float(
                     row.native_amount if row.native_amount is not None else row.amount or 0
                 )
+                if row.tx_type == "expense":
+                    # 报销口径(M5):报销中不计、已报销只计自己那部分。
+                    amount = _reimbursement_net_expense(row, amount)
                 transfer_currency = (
                     row.currency_code
                     or account_currencies.get(row.from_account_sync_id)
@@ -219,6 +239,7 @@ def analyze_transactions(
             "group_by": group_by,
             "calculation": dict(
                 amount="native_amount or amount in ledger base currency",
+                reimbursement="expense uses reimbursement net: status 1 counts 0, status 2 counts max(0, amount - reimbursed), otherwise full amount",
                 transfer="excluded from income/expense; transfer numeric subtotal includes known base-currency amounts only, transfer_by_currency preserves every original amount",
                 refunds="no automatic pairing or netting across months",
                 tag_groups="overlap when a transaction has several tags",
