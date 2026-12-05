@@ -643,9 +643,9 @@ def list_budgets_usage(
     for b in dedup.values():
         # 预算金额本身是账本本位币,用量必须同计量单位:
         # 折本位币口径(0018)读 native_amount,NULL 回退 amount。
-        base_q = select(func.coalesce(func.sum(
-            func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
-        ), 0.0)).where(
+        # 报销口径(M5):与手机端 local_budget_repository.getBudgetUsage 一致,
+        # 报销中不占预算、已报销只占自己那部分。
+        base_q = select(func.coalesce(func.sum(expense_net_amount()), 0.0)).where(
             ReadTxProjection.ledger_id == ledger.id,
             ReadTxProjection.tx_type == "expense",
             ReadTxProjection.happened_at >= start,

@@ -428,6 +428,36 @@ def _to_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def expense_net_amount():
+    """支出「有效金额」SQL 表达式(M5),与手机端逐处口径一致:
+
+        CASE reimbursement_status
+          WHEN 1 THEN 0                                        -- 报销中:全额退回,不计当期支出
+          WHEN 2 THEN MAX(0, native - reimbursed)              -- 已报销:只计自己承担的部分
+          ELSE native                                          -- 不涉及报销:全额
+        END
+
+    仅用于 expense 聚合;income 不受影响(到账流水本身的统计开关由
+    exclude_from_stats 控制,登记时已按手机端置位)。
+
+    用嵌套 CASE 而非 SQL MAX()/GREATEST(),因为 SQLite 与 PostgreSQL 的
+    对应函数名不同,而 CASE 两边都通。native 仍按 0018 口径
+    coalesce(native_amount, amount)。
+    """
+    from sqlalchemy import case as sa_case
+
+    native = func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount)
+    net = native - func.coalesce(ReadTxProjection.reimbursed_amount, 0.0)
+    return sa_case(
+        (ReadTxProjection.reimbursement_status == 1, 0.0),
+        (
+            ReadTxProjection.reimbursement_status == 2,
+            sa_case((net > 0, net), else_=0.0),
+        ),
+        else_=native,
+    )
+
+
 def _projection_totals(
     db: Session, ledger_internal_id: str
 ) -> tuple[int, float, float, float, datetime | None]:
@@ -458,7 +488,8 @@ def _projection_totals(
                         else_=0.0)
             ), 0.0),
             func.coalesce(func.sum(
-                sa_case(((ReadTxProjection.tx_type == "expense") & _counted, _native),
+                sa_case(((ReadTxProjection.tx_type == "expense") & _counted,
+                         expense_net_amount()),
                         else_=0.0)
             ), 0.0),
             # balance_all:不排除标记笔(D5「余额=钱的位置」)
@@ -708,6 +739,7 @@ __all__ = [
     '_load_owner_identity',
     '_tags_list',
     '_to_utc',
+    'expense_net_amount',
     '_projection_totals',
     '_bucket_key',
     '_analytics_range',

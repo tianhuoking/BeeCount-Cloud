@@ -949,10 +949,12 @@ def list_workspace_tags(
     # 账本维度口径:折本位币(native ?? amount)+ 排除「不计收支」标记笔,
     # 与 analytics / _projection_totals / App getTagStats 一致(审查发现:
     # 此前此处两个口径都缺,多币种/标记场景下标签合计与分析页对不上)。
+    # 支出一侧再叠加报销口径(M5):报销中计 0、已报销计 native - 实收。
     tx_rows = db.execute(
         select(
             ReadTxProjection.tx_type,
             func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount),
+            expense_net_amount(),
             ReadTxProjection.tag_sync_ids_json,
             ReadTxProjection.tags_csv,
         ).where(
@@ -960,7 +962,8 @@ def list_workspace_tags(
             ReadTxProjection.exclude_from_stats == sa_false(),
         )
     ).all()
-    for tx_type_val, amount, tag_ids_json, tags_csv in tx_rows:
+    for tx_type_val, native_amount, net_expense, tag_ids_json, tags_csv in tx_rows:
+        amount = net_expense if tx_type_val == "expense" else native_amount
         matched_ids: set[str] = set()
         if tag_ids_json:
             try:
@@ -1101,6 +1104,8 @@ def workspace_analytics(
             ReadTxProjection.tx_type,
             # 账本维度折本位币口径(0018):native_amount ?? amount。
             func.coalesce(ReadTxProjection.native_amount, ReadTxProjection.amount),
+            # 支出一侧的报销口径(M5):报销中计 0、已报销计 native - 实收。
+            expense_net_amount(),
             ReadTxProjection.happened_at,
             ReadTxProjection.category_name,
         ).where(
@@ -1120,11 +1125,14 @@ def workspace_analytics(
         # 本地 0-8 点记的笔会被算到前一天的 distinct_days,跟日历视图不一致。
         from datetime import timedelta as _td
 
-        for tx_type_val, amount, happened_at_raw, cat_name in db.execute(tx_query).all():
+        for tx_type_val, native_amount, net_expense, happened_at_raw, cat_name in db.execute(tx_query).all():
             if happened_at_raw is None:
                 continue
             happened_at = _to_utc(happened_at_raw)
-            amt = float(amount or 0.0)
+            # 支出取报销折算后的金额(报销中=0,已报销=原额-实收),收入取原额。
+            amt = float(
+                (net_expense if tx_type_val == "expense" else native_amount) or 0.0
+            )
             transaction_count += 1
             local_for_day = happened_at + _td(minutes=tz_offset_minutes)
             distinct_days_set.add(local_for_day.strftime("%Y-%m-%d"))
