@@ -119,13 +119,24 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 ok=0
 for base in \
-  "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" \
   "https://gh-proxy.com/https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" \
+  "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" \
   "https://ghfast.top/https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH"; do
   echo "  try $base"
-  if curl -fL --connect-timeout 15 --retry 2 -o "$TMP/src.tar.gz" "$base"; then ok=1; break; fi
+  rm -f "$TMP/src.tar.gz"
+  # --retry-all-errors 才有意义:跨境链路常见 "连接被重置/提前断开",
+  # 而 curl 在这种情况下的退出码不一定非零、-f 只判断 HTTP 状态。
+  if curl -fL --connect-timeout 15 --retry 3 --retry-all-errors --retry-delay 3 \
+       -o "$TMP/src.tar.gz" "$base"; then
+    if gzip -t "$TMP/src.tar.gz" 2>/dev/null; then
+      ok=1
+      break
+    fi
+    echo "  [!] 下载不完整（gzip 校验失败），换下一个源"
+  fi
 done
-[[ $ok -eq 1 ]] || die "源码下载失败（三个地址都不通），检查 NAS 出网"
+[[ $ok -eq 1 ]] || die "源码下载失败或不完整（三个地址都试过），检查 NAS 出网"
+echo "  包大小: $(du -h "$TMP/src.tar.gz" | cut -f1)"
 tar -xzf "$TMP/src.tar.gz" -C "$TMP" --strip-components=1
 [[ -f "$TMP/Dockerfile" ]] || die "包内没有 Dockerfile，下载内容不对"
 
