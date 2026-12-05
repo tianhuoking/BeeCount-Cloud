@@ -1922,6 +1922,9 @@ const en = {
 
   // 报销管理(M5)
   'nav.reimbursements': "Reimbursements",
+  'reimbursements.status.none': "Not reimbursable",
+  'reimbursements.status.pending': "Reimbursing",
+  'reimbursements.status.done': "Reimbursed",
   'reimbursements.pending.title': "Pending reimbursement",
   'reimbursements.pending.summary': "{count} selected · {amount}",
   'reimbursements.pending.register': "Record payout",
@@ -1968,6 +1971,10 @@ const en = {
   'reimbursements.error.dateRequired': "Pick the received date.",
   'reimbursements.error.amountInvalid': "Received amount must be greater than 0.",
   'reimbursements.error.selectRequired': "Select at least one expense.",
+
+  // 交易表单的两项(M5)
+  'transactions.table.member': "Paid for by",
+  'transactions.table.reimbursement': "Reimbursement",
 } as const
 
 export default en

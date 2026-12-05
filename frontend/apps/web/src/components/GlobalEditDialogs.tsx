@@ -5,6 +5,7 @@ import {
   createTransaction,
   fetchWorkspaceAccounts,
   fetchWorkspaceCategories,
+  fetchWorkspaceMembers,
   fetchWorkspaceTags,
   updateCategory,
   updateTransaction,
@@ -12,6 +13,7 @@ import {
   type AttachmentRef,
   type WorkspaceAccount,
   type WorkspaceCategory,
+  type WorkspaceMember,
   type WorkspaceTag,
 } from '@beecount/api-client'
 import { useT, useToast } from '@beecount/ui'
@@ -65,6 +67,8 @@ export function GlobalEditDialogs() {
   const [editTxAccounts, setEditTxAccounts] = useState<WorkspaceAccount[]>([])
   const [editTxCategories, setEditTxCategories] = useState<WorkspaceCategory[]>([])
   const [editTxTags, setEditTxTags] = useState<WorkspaceTag[]>([])
+  // 承担成员(M5):user-global,列表页与全局编辑弹窗共用同一套下拉。
+  const [editTxMembers, setEditTxMembers] = useState<WorkspaceMember[]>([])
   const [refsLoading, setRefsLoading] = useState(false)
   // v30 多币种:编辑交易时币种弹窗展示各币种对账本主币种的汇率。
   const editTxBase = (
@@ -115,14 +119,16 @@ export function GlobalEditDialogs() {
       if (!ledgerId) return
       setRefsLoading(true)
       try {
-        const [accts, cats, tagsList] = await Promise.all([
+        const [accts, cats, tagsList, memberList] = await Promise.all([
           fetchWorkspaceAccounts(token, { ledgerId, limit: 500 }),
           fetchWorkspaceCategories(token, { ledgerId, limit: 500 }),
           fetchWorkspaceTags(token, { ledgerId, limit: 500 }),
+          fetchWorkspaceMembers(token),
         ])
         setEditTxAccounts(accts)
         setEditTxCategories(cats)
         setEditTxTags(tagsList)
+        setEditTxMembers(memberList)
       } catch (err) {
         notifyError(err)
       } finally {
@@ -165,6 +171,15 @@ export function GlobalEditDialogs() {
         attachments: Array.isArray(tx.attachments) ? tx.attachments : [],
         exclude_from_stats: Boolean(tx.exclude_from_stats),
         exclude_from_budget: Boolean(tx.exclude_from_budget),
+        // 报销与承担成员(M5):全局编辑弹窗同样要回显,否则在这里改一次
+        // 备注就会把已报销的实收和承担成员冲掉。
+        member_sync_id: tx.member_sync_id || '',
+        reimbursement_status:
+          tx.tx_type === 'expense'
+            ? ((tx.reimbursement_status ?? 0) as TxForm['reimbursement_status'])
+            : 0,
+        reimbursed_amount:
+          typeof tx.reimbursed_amount === 'number' ? tx.reimbursed_amount : 0,
       })
       // 等 refs 拉完再打开 dialog,确保 category/account/tag 下拉有数据
       await loadRefsForLedger(ledgerId)
@@ -301,6 +316,20 @@ export function GlobalEditDialogs() {
         editTxForm.tx_type === 'transfer' ? false : editTxForm.exclude_from_stats,
       exclude_from_budget:
         editTxForm.tx_type === 'expense' ? editTxForm.exclude_from_budget : false,
+      // 报销与承担成员(M5):与手机端同规则 —— 非支出不落;已报销保留原实收,
+      // 没实收才按全额兜底。
+      member_sync_id:
+        editTxForm.tx_type === 'expense' ? editTxForm.member_sync_id || null : null,
+      reimbursement_status:
+        editTxForm.tx_type === 'expense' ? editTxForm.reimbursement_status : 0,
+      reimbursed_amount:
+        editTxForm.tx_type !== 'expense'
+          ? 0
+          : editTxForm.reimbursement_status === 2
+            ? editTxForm.reimbursed_amount > 0
+              ? editTxForm.reimbursed_amount
+              : Math.abs(currencyFields.native_amount ?? (amountNum || 0))
+            : 0,
       ...currencyFields
     }
 
@@ -435,6 +464,7 @@ export function GlobalEditDialogs() {
       })}
       categories={editTxCategories}
       tags={editTxTags}
+      members={editTxMembers}
       ledgerOptions={ledgerOptions}
       writeLedgerId={editTxLedgerId}
       onWriteLedgerIdChange={handleLedgerChange}

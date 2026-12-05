@@ -1960,6 +1960,9 @@ const zhCN = {
 
   // 报销管理(M5)
   'nav.reimbursements': "报销",
+  'reimbursements.status.none': "不需要报销",
+  'reimbursements.status.pending': "报销中",
+  'reimbursements.status.done': "已报销",
   'reimbursements.pending.title': "待报销",
   'reimbursements.pending.summary': "已选 {count} 笔 · {amount}",
   'reimbursements.pending.register': "登记到账",
@@ -2006,6 +2009,10 @@ const zhCN = {
   'reimbursements.error.dateRequired': "请选择到账日期。",
   'reimbursements.error.amountInvalid': "到账金额必须大于 0。",
   'reimbursements.error.selectRequired': "请至少勾选一笔支出。",
+
+  // 交易表单的两项(M5)
+  'transactions.table.member': "承担成员",
+  'transactions.table.reimbursement': "报销状态",
 } as const
 
 export default zhCN

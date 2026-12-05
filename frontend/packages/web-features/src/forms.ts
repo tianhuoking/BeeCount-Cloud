@@ -24,6 +24,13 @@ export type TxForm = {
   exclude_from_stats: boolean
   /** 不计入预算用量(仅 expense 显示开关)。 */
   exclude_from_budget: boolean
+  /** 承担成员(M1)。'' = 本人(member_sync_id 落 NULL);仅 expense 有意义。 */
+  member_sync_id: string
+  /** 报销三态(M2)。0=不需要报销 1=报销中 2=已报销;仅 expense 有意义。
+   *  与手机端一致:选 2 且没有实收记录时按全额报销兜底。 */
+  reimbursement_status: 0 | 1 | 2
+  /** 已有实收金额(账本本位币)。编辑回显用:只改备注时不能把它冲掉。 */
+  reimbursed_amount: number
 }
 
 export type AccountForm = {
@@ -111,7 +118,10 @@ export const txDefaults = (): TxForm => ({
   currency: '',
   original_currency: '',
   exclude_from_stats: false,
-  exclude_from_budget: false
+  exclude_from_budget: false,
+  member_sync_id: '',
+  reimbursement_status: 0,
+  reimbursed_amount: 0
 })
 
 export const accountDefaults = (): AccountForm => ({

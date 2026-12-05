@@ -67,10 +67,12 @@ import {
   fetchReadLedgers,
   type WorkspaceAccount,
   type WorkspaceCategory,
+  type WorkspaceMember,
   type WorkspaceTransaction,
   fetchProfileMe,
   fetchWorkspaceAccounts,
   fetchWorkspaceCategories,
+  fetchWorkspaceMembers,
   fetchWorkspaceTags,
   fetchWorkspaceTransactions,
   patchProfileMe,
@@ -405,6 +407,28 @@ export function TransactionsPage() {
   // categoryForm state 已迁到 CategoriesPage。
   // tagForm state 已迁到 TagsPage。
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null)
+
+  // 承担成员名单(M5):user-global,一次取整套。对账时行内要显示成员名、
+  // 编辑表单要能改承担方,所以进页面就拉一次。
+  const [members, setMembers] = useState<WorkspaceMember[]>([])
+  const memberNameById = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const m of members) map[m.syncId] = m.name
+    return map
+  }, [members])
+  useEffect(() => {
+    let alive = true
+    void fetchWorkspaceMembers(token)
+      .then((rows) => {
+        if (alive) setMembers(rows)
+      })
+      .catch(() => {
+        // 成员名单拉不到不影响对账,静默降级(行内不显示成员名)。
+      })
+    return () => {
+      alive = false
+    }
+  }, [token])
 
   // adminCreate* 表单状态已迁到 AdminUsersPage。
   // 分类自定义图标的预览 URL 走全局 AttachmentCache(跟 CategoriesPage /
@@ -1298,6 +1322,18 @@ export function TransactionsPage() {
         // §三 标记按 type 条件落库:转账两者都 false;收入只允许 stats;支出两者都允许。
         exclude_from_stats: isTransfer ? false : txForm.exclude_from_stats,
         exclude_from_budget: txForm.tx_type === 'expense' ? txForm.exclude_from_budget : false,
+        // 报销与承担成员(M5):与手机端一致 —— 非支出不落这两个字段;
+        // 支出选「已报销」时保留原实收,没有实收记录才按全额兜底。
+        member_sync_id: txForm.tx_type === 'expense' ? txForm.member_sync_id || null : null,
+        reimbursement_status: txForm.tx_type === 'expense' ? txForm.reimbursement_status : 0,
+        reimbursed_amount:
+          txForm.tx_type !== 'expense'
+            ? 0
+            : txForm.reimbursement_status === 2
+              ? txForm.reimbursed_amount > 0
+                ? txForm.reimbursed_amount
+                : Math.abs(currencyFields.native_amount ?? (Number(txForm.amount) || 0))
+              : 0,
         ...currencyFields
       }
       // eslint-disable-next-line no-console
@@ -1774,6 +1810,8 @@ export function TransactionsPage() {
                 // 的 tx 不显示 chip。
                 showCreator={Boolean(txContextLedger?.is_shared)}
                 currentUserId={profileMe?.user_id || null}
+                members={members}
+                memberNameById={memberNameById}
                 dictionariesLoading={txDictionaryLoading}
                 onFormChange={setTxForm}
                 dialogOpen={txDialogOpen}
@@ -1824,7 +1862,16 @@ export function TransactionsPage() {
                             .filter((value) => value.length > 0),
                     attachments: normalizeAttachmentRefs(tx.attachments),
                     exclude_from_stats: Boolean(tx.exclude_from_stats),
-                    exclude_from_budget: Boolean(tx.exclude_from_budget)
+                    exclude_from_budget: Boolean(tx.exclude_from_budget),
+                    // 报销与承担成员(M5)回显:成员 null(本人)→ '',实收按原值带回,
+                    // 否则只改备注就会把已报销的实收冲成 0。
+                    member_sync_id: tx.member_sync_id || '',
+                    reimbursement_status:
+                      tx.tx_type === 'expense'
+                        ? ((tx.reimbursement_status ?? 0) as TxForm['reimbursement_status'])
+                        : 0,
+                    reimbursed_amount:
+                      typeof tx.reimbursed_amount === 'number' ? tx.reimbursed_amount : 0
                   })
                 }}
                 onDelete={(row) =>

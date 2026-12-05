@@ -26,6 +26,7 @@ import type {
   ReadTag,
   ReadTransaction,
   WorkspaceCategory,
+  WorkspaceMember,
 } from '@beecount/api-client'
 
 import { TransactionAttachmentEditor, type TransactionAttachmentEditorHandle } from '../components/TransactionAttachmentEditor'
@@ -37,6 +38,9 @@ import { TransactionList } from '../components/TransactionList'
 import { useSingleFlight } from '../lib/singleFlight'
 import { tagTextColorOn } from '../lib/tagColorPalette'
 import type { TxForm } from '../forms'
+
+/** Radix Select 不允许空字符串作为选项值,用哨兵表示「本人」(落 NULL)。 */
+const MEMBER_SELF_VALUE = '__self__'
 
 type TransactionsPanelProps = {
   form: TxForm
@@ -96,6 +100,10 @@ type TransactionsPanelProps = {
   currentUserId?: string | null
   /** 备注显示方式,透传到 TransactionList。默认 'category'。 */
   noteDisplayMode?: 'category' | 'note'
+  /** 承担成员名单(M1)。传了才在支出表单里显示「承担成员」下拉。 */
+  members?: WorkspaceMember[]
+  /** 行内承担成员名映射(syncId → name)。不传则行内只显示报销徽标。 */
+  memberNameById?: Record<string, string>
 }
 
 type AttachmentCarouselCellProps = {
@@ -275,7 +283,9 @@ export function TransactionsPanel({
   onToggleSelect,
   showCreator = false,
   currentUserId,
-  noteDisplayMode = 'category'
+  noteDisplayMode = 'category',
+  members,
+  memberNameById
 }: TransactionsPanelProps) {
   const t = useT()
   const open = dialogOpen
@@ -364,7 +374,10 @@ export function TransactionsPanel({
         category_name: '',
         category_kind: 'transfer',
         exclude_from_stats: false,
-        exclude_from_budget: false
+        exclude_from_budget: false,
+        // 承担成员与报销只对支出有意义,切走时清掉,避免残留脏值。
+        member_sync_id: '',
+        reimbursement_status: 0
       })
       return
     }
@@ -377,7 +390,10 @@ export function TransactionsPanel({
       from_account_name: '',
       to_account_name: '',
       // 不计入预算仅 expense 显示;切到 income 时清掉
-      exclude_from_budget: nextType === 'expense' ? form.exclude_from_budget : false
+      exclude_from_budget: nextType === 'expense' ? form.exclude_from_budget : false,
+      // 同上:非支出清掉承担成员与报销状态。
+      member_sync_id: nextType === 'expense' ? form.member_sync_id : '',
+      reimbursement_status: nextType === 'expense' ? form.reimbursement_status : 0
     })
   }
 
@@ -399,6 +415,7 @@ export function TransactionsPanel({
             currentUserId={currentUserId}
             noteDisplayMode={noteDisplayMode}
             canManage={canWrite}
+            memberNameById={memberNameById}
             onEdit={(row) => {
               onEdit(row)
               setOpen(true)
@@ -722,6 +739,62 @@ export function TransactionsPanel({
                   />
                 </button>
               </div>
+            ) : null}
+            {form.tx_type === 'expense' && members && members.length > 0 ? (
+              <>
+                {/* 承担成员(M1):仅支出有意义,'' = 本人(落 NULL)。
+                    停用成员不出现在选项里,但当前值若是停用成员仍保留可读。 */}
+                <div className="space-y-1">
+                  <Label>{t('transactions.table.member')}</Label>
+                  <Select
+                    value={form.member_sync_id || MEMBER_SELF_VALUE}
+                    onValueChange={(value) =>
+                      onFormChange({
+                        ...form,
+                        member_sync_id: value === MEMBER_SELF_VALUE ? '' : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={MEMBER_SELF_VALUE}>
+                        {t('reimbursements.memberSelf')}
+                      </SelectItem>
+                      {members
+                        .filter((m) => m.isActive || m.syncId === form.member_sync_id)
+                        .map((m) => (
+                          <SelectItem key={m.syncId} value={m.syncId}>
+                            {m.name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {/* 报销三态(M2):与手机端一致,选「已报销」且无实收时按全额兜底。 */}
+                <div className="space-y-1">
+                  <Label>{t('transactions.table.reimbursement')}</Label>
+                  <Select
+                    value={String(form.reimbursement_status)}
+                    onValueChange={(value) =>
+                      onFormChange({
+                        ...form,
+                        reimbursement_status: Number(value) as TxForm['reimbursement_status'],
+                      })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">{t('reimbursements.status.none')}</SelectItem>
+                      <SelectItem value="1">{t('reimbursements.status.pending')}</SelectItem>
+                      <SelectItem value="2">{t('reimbursements.status.done')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
             ) : null}
             {open ? <TransactionAttachmentEditor
               key={`${writeLedgerId}:${form.editingId || 'new'}`}

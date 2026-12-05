@@ -54,6 +54,8 @@ type CommonProps = {
   noteDisplayMode?: NoteDisplayMode
   /** 账户详情中的转账金额按该账户显示正负方向；不传时显示交易金额。 */
   currentAccountId?: string
+  /** 承担成员名映射(M1)。给出时,支出行在 meta 行显示承担成员名。 */
+  memberNameById?: Record<string, string>
 }
 
 /**
@@ -85,7 +87,8 @@ export function TransactionRow({
   onToggleSelect,
   showLedger = false,
   noteDisplayMode = 'category',
-  currentAccountId
+  currentAccountId,
+  memberNameById
 }: CommonProps) {
   const t = useT()
   const attachments = Array.isArray(row.attachments) ? row.attachments : []
@@ -313,6 +316,25 @@ export function TransactionRow({
           ) : null}
           {row.exclude_from_budget ? (
             <span>· {t('txFlagBudgetExcludedTag')}</span>
+          ) : null}
+          {/* 报销与承担成员(M2/M5):与手机端同口径 —— 报销中/已报销各一个
+              中性小字,已报销带实收金额;承担成员只在自己之外才显示。 */}
+          {row.tx_type === 'expense' && row.reimbursement_status === 1 ? (
+            <span>· {t('reimbursements.status.pending')}</span>
+          ) : null}
+          {row.tx_type === 'expense' && row.reimbursement_status === 2 ? (
+            <span>
+              · {t('reimbursements.status.done')}
+              {typeof row.reimbursed_amount === 'number' && row.reimbursed_amount > 0
+                ? ` ${row.reimbursed_amount.toLocaleString('zh-CN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                  })}`
+                : ''}
+            </span>
+          ) : null}
+          {row.tx_type === 'expense' && memberNameById && row.member_sync_id ? (
+            <span>· {memberNameById[row.member_sync_id] || t('reimbursements.memberUnknown')}</span>
           ) : null}
         </div>
 
