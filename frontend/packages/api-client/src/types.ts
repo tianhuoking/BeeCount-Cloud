@@ -195,6 +195,15 @@ export type ReadTransaction = {
   currency_code?: string | null
   /** 折账本本位币的金额快照(记账时汇率,保存即定)。null 时 fallback 用 amount。 */
   native_amount?: number | null
+  // 报销与承担成员(M2)。与手机端 transactions 四字段一一对应:
+  // member_sync_id 为 null 表示"本人"(等同于 member_id IS NULL);
+  // reimbursement_status 0=非报销 1=报销中 2=已报销;
+  // reimbursed_amount 是账本本位币口径的实收金额;
+  // reimbursement_claim_sync_id 为 null 表示不属于任何报销单。
+  member_sync_id?: string | null
+  reimbursement_status?: number
+  reimbursed_amount?: number
+  reimbursement_claim_sync_id?: string | null
   last_change_id: number
   ledger_id?: string | null
   ledger_name?: string | null
@@ -302,6 +311,83 @@ export type WorkspaceTransactionPage = {
   total: number
   limit: number
   offset: number
+}
+
+/**
+ * 承担成员(M1)。成员是 user-global:不按账本隔离,一次返回整套名单。
+ * 服务端 `/workspace/members` 用驼峰字段(与手机端 wire 一致)。
+ */
+export type WorkspaceMember = {
+  syncId: string
+  name: string
+  /** ARGB int,与手机端 Members.color 同一存储(不是 CSS 色串)。 */
+  color: number | null
+  sortOrder: number
+  /** 是否"本人"。全用户唯一,只能通过新建成员设置(更新接口不接受该字段)。 */
+  isSelf: boolean
+  /** 停用的成员仍留在名单里(被交易引用时只能停用,不能删)。 */
+  isActive: boolean
+}
+
+/** 新建成员 payload。isSelf 只在名单里还没有"本人"时由服务端生效。 */
+export type MemberCreatePayload = {
+  name: string
+  color?: number | null
+  sortOrder?: number | null
+  isSelf?: boolean
+  isActive?: boolean
+}
+
+/** 改成员 payload。没有 isSelf —— 服务端明确拒绝变更本人。 */
+export type MemberUpdatePayload = {
+  name?: string
+  color?: number | null
+  sortOrder?: number | null
+  isActive?: boolean
+}
+
+/**
+ * 报销单(M3)。服务端 `/read/ledgers/{id}/reimbursement-claims` 用蛇形字段。
+ * 到账/冲销流水不在这个对象里,它们是普通交易,通过 reimbursement_claim_sync_id 关联。
+ */
+export type ReadReimbursementClaim = {
+  sync_id: string
+  received_at: string
+  total_received: number
+  currency_code: string
+  amount: number
+  account_sync_id: string | null
+  note: string | null
+  /** active=生效中;voided=已撤销(默认不返回,需 include_voided=true)。 */
+  status: 'active' | 'voided' | string
+  superseded_by_sync_id: string | null
+  created_at: string
+}
+
+/**
+ * 新建报销单 payload。服务端只落单据头 —— 到账流水是普通 income 交易,
+ * 必须先用 createTransaction 写进去,再拿返回的 syncId 回填到被报销交易的
+ * reimbursement_claim_sync_id 上。金额都是账本本位币口径。
+ */
+export type ReimbursementClaimCreatePayload = {
+  /** yyyy-MM-dd。 */
+  received_at: string
+  total_received: number
+  currency_code: string
+  amount: number
+  account_id?: string | null
+  note?: string | null
+}
+
+/** 改报销单。status 只允许 active → voided 单向。 */
+export type ReimbursementClaimUpdatePayload = {
+  received_at?: string
+  total_received?: number
+  currency_code?: string
+  amount?: number
+  account_id?: string | null
+  note?: string | null
+  status?: 'active' | 'voided'
 }
 
 export type WorkspaceAccount = ReadAccount & {
@@ -593,6 +679,13 @@ export type TxPayload = {
   exclude_from_stats?: boolean | null
   /** 不计入预算用量(仅 expense 有意义)。 */
   exclude_from_budget?: boolean | null
+  // 报销与承担成员(M2)。新建时 member_sync_id 传空串/null = 本人;
+  // 登记到账时把被结清的支出写成 status=2 + claim syncId,支出改回 1 时
+  // claim syncId 传 null。
+  member_sync_id?: string | null
+  reimbursement_status?: 0 | 1 | 2
+  reimbursed_amount?: number
+  reimbursement_claim_sync_id?: string | null
 }
 
 export type BudgetCreatePayload = {

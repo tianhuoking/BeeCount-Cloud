@@ -8,6 +8,7 @@ export type AppSection =
   | 'categories'
   | 'tags'
   | 'budgets'
+  | 'reimbursements'
   | 'ledgers'
   | 'settings-profile'
   | 'settings-appearance'

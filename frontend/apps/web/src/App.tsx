@@ -17,6 +17,9 @@ const TransactionsPage = lazy(() =>
 )
 const AttachmentsPage = lazy(() => import('./pages/sections/AttachmentsPage').then(m => ({ default: m.AttachmentsPage })))
 const RecurringPage = lazy(() => import('./pages/sections/RecurringPage'))
+const ReimbursementsPage = lazy(() =>
+  import('./pages/sections/ReimbursementsPage').then((m) => ({ default: m.ReimbursementsPage })),
+)
 const AccountsPage = lazy(() =>
   import('./pages/sections/AccountsPage').then((m) => ({ default: m.AccountsPage })),
 )
@@ -207,6 +210,14 @@ function AppRoutes() {
           }
         />
         <Route path="recurring" element={<Suspense fallback={<RouteFallback />}><RecurringPage /></Suspense>} />
+        <Route
+          path="reimbursements"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <ReimbursementsPage />
+            </Suspense>
+          }
+        />
         <Route path="attachments" element={<Suspense fallback={<RouteFallback />}><AttachmentsPage /></Suspense>} />
         <Route
           path="calendar"

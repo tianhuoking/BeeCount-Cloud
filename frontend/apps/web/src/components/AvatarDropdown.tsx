@@ -10,6 +10,7 @@ import {
   Languages,
   LogOut,
   Moon,
+  ReceiptText,
   Repeat2,
   Smartphone,
   Sparkles,
@@ -139,6 +140,15 @@ export function AvatarDropdown({
           </MenuButton>
           <MenuButton icon={Repeat2} active={currentSection === 'recurring'} onClick={() => onNavigate('recurring')}>
             {t('nav.recurring')}
+          </MenuButton>
+          {/* 报销管理(M5):入口跟预算/周期账单同属"工具",不进顶部 nav ——
+              低频、但需要能进。 */}
+          <MenuButton
+            icon={ReceiptText}
+            active={currentSection === 'reimbursements'}
+            onClick={() => onNavigate('reimbursements')}
+          >
+            {t('nav.reimbursements')}
           </MenuButton>
           <MenuButton
             icon={BookOpen}

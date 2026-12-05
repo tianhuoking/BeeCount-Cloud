@@ -143,6 +143,12 @@ export async function fetchWorkspaceTransactions(
     dateFrom?: string
     /** happened_at < dateTo (ISO 8601, 独占)。前端通常传"次日 00:00"包含整天。 */
     dateTo?: string
+    /** 报销状态(M5):0=非报销 1=报销中 2=已报销。 */
+    reimbursementStatus?: 0 | 1 | 2
+    /** 按所属报销单 syncId 精确过滤 —— 单据详情列被覆盖交易。 */
+    reimbursementClaimSyncId?: string
+    /** 按承担成员 syncId 过滤。传空串 = 只筛"本人"(member_sync_id IS NULL)。 */
+    memberSyncId?: string
     limit?: number
     offset?: number
   }
@@ -161,6 +167,16 @@ export async function fetchWorkspaceTransactions(
   if (typeof options?.amountMax === 'number') query.set('amount_max', `${options.amountMax}`)
   if (options?.dateFrom) query.set('date_from', options.dateFrom)
   if (options?.dateTo) query.set('date_to', options.dateTo)
+  if (typeof options?.reimbursementStatus === 'number') {
+    query.set('reimbursement_status', `${options.reimbursementStatus}`)
+  }
+  if (options?.reimbursementClaimSyncId) {
+    query.set('reimbursement_claim_sync_id', options.reimbursementClaimSyncId)
+  }
+  // 空串有语义(只筛"本人"),所以这里必须判断 undefined 而不是 falsy。
+  if (typeof options?.memberSyncId === 'string') {
+    query.set('member_sync_id', options.memberSyncId)
+  }
   if (typeof options?.limit === 'number') query.set('limit', `${options.limit}`)
   if (typeof options?.offset === 'number') query.set('offset', `${options.offset}`)
   const suffix = query.toString() ? `?${query.toString()}` : ''

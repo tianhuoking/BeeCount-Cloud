@@ -44,6 +44,20 @@ def list_workspace_transactions(
     amount_max: float | None = Query(default=None, description="金额上限(含)"),
     date_from: datetime | None = Query(default=None, description="happened_at >= date_from"),
     date_to: datetime | None = Query(default=None, description="happened_at < date_to(独占,前端传当天 23:59:59 即可包含整天)"),
+    reimbursement_status: int | None = Query(
+        default=None,
+        ge=0,
+        le=2,
+        description="报销状态(M5):0=非报销 1=报销中 2=已报销",
+    ),
+    reimbursement_claim_sync_id: str | None = Query(
+        default=None,
+        description="按所属报销单 syncId 精确过滤(单据详情列被覆盖交易)",
+    ),
+    member_sync_id: str | None = Query(
+        default=None,
+        description="按承担成员 syncId 精确过滤;传空串表示筛选'本人'(member_sync_id IS NULL)",
+    ),
     limit: int = Query(default=20, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     _scopes: set[str] = Depends(_READ_SCOPE_DEP),
@@ -122,6 +136,20 @@ def list_workspace_transactions(
         query = query.where(ReadTxProjection.happened_at >= date_from)
     if date_to is not None:
         query = query.where(ReadTxProjection.happened_at < date_to)
+    # 报销 / 承担成员(M5)。三列都是 M2 建的 projection 列,无需 join。
+    if reimbursement_status is not None:
+        query = query.where(ReadTxProjection.reimbursement_status == reimbursement_status)
+    if reimbursement_claim_sync_id:
+        query = query.where(
+            ReadTxProjection.reimbursement_claim_sync_id == reimbursement_claim_sync_id
+        )
+    # member_sync_id 传空串表示"本人"—— 服务端 member_sync_id IS NULL 即本人,
+    # 前端下拉里"本人"这一项没法用 null 表达(不传 = 不过滤),所以约定空串。
+    if member_sync_id is not None:
+        if member_sync_id == "":
+            query = query.where(ReadTxProjection.member_sync_id.is_(None))
+        else:
+            query = query.where(ReadTxProjection.member_sync_id == member_sync_id)
 
     total = int(db.scalar(
         select(func.count()).select_from(query.subquery())

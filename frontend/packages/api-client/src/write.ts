@@ -6,9 +6,13 @@ import type {
   CategoryPayload,
   LedgerCreatePayload,
   LedgerMetaPayload,
+  MemberCreatePayload,
+  MemberUpdatePayload,
   ReadAccount,
   ReadCategory,
   ReadTag,
+  ReimbursementClaimCreatePayload,
+  ReimbursementClaimUpdatePayload,
   TagPayload,
   TxPayload,
   WriteCommitMeta
@@ -308,3 +312,102 @@ export async function deleteTag(
 // updateCategory, deleteTag above) which carry base_change_id for conflict
 // detection. The server-side /write/workspace/* routes were already unwired
 // when multi-user collaboration was simplified out.
+
+// ──────────────────────────────────────────────
+// 承担成员(M1)。成员是 user-global 实体,路由挂在账本下只是延用
+// account/category/tag 的既有范式;服务端记成 scope="user" 的 SyncChange。
+// 写权限:owner only(服务端 _OWNER_ONLY_ROLES)。
+// ──────────────────────────────────────────────
+
+export async function createMember(
+  token: string,
+  ledgerId: string,
+  baseChangeId: number,
+  payload: MemberCreatePayload
+): Promise<WriteCommitMeta> {
+  return authedPost<WriteCommitMeta>(`/write/ledgers/${encodeURIComponent(ledgerId)}/members`, token, {
+    base_change_id: baseChangeId,
+    ...payload
+  })
+}
+
+export async function updateMember(
+  token: string,
+  ledgerId: string,
+  memberId: string,
+  baseChangeId: number,
+  payload: MemberUpdatePayload
+): Promise<WriteCommitMeta> {
+  return authedPatch<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(memberId)}`,
+    token,
+    {
+      base_change_id: baseChangeId,
+      ...payload
+    }
+  )
+}
+
+export async function deleteMember(
+  token: string,
+  ledgerId: string,
+  memberId: string,
+  baseChangeId: number
+): Promise<WriteCommitMeta> {
+  return authedDelete<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/members/${encodeURIComponent(memberId)}`,
+    token,
+    { base_change_id: baseChangeId }
+  )
+}
+
+// ──────────────────────────────────────────────
+// 报销单(M3)。和成员一样挂在账本下、走快照 diff;撤销不物理删
+// (PATCH status='voided')。到账流水是普通交易,不在这里写。
+// ──────────────────────────────────────────────
+
+export async function createReimbursementClaim(
+  token: string,
+  ledgerId: string,
+  baseChangeId: number,
+  payload: ReimbursementClaimCreatePayload
+): Promise<WriteCommitMeta> {
+  return authedPost<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/reimbursement-claims`,
+    token,
+    {
+      base_change_id: baseChangeId,
+      ...payload
+    }
+  )
+}
+
+export async function updateReimbursementClaim(
+  token: string,
+  ledgerId: string,
+  claimId: string,
+  baseChangeId: number,
+  payload: ReimbursementClaimUpdatePayload
+): Promise<WriteCommitMeta> {
+  return authedPatch<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/reimbursement-claims/${encodeURIComponent(claimId)}`,
+    token,
+    {
+      base_change_id: baseChangeId,
+      ...payload
+    }
+  )
+}
+
+export async function deleteReimbursementClaim(
+  token: string,
+  ledgerId: string,
+  claimId: string,
+  baseChangeId: number
+): Promise<WriteCommitMeta> {
+  return authedDelete<WriteCommitMeta>(
+    `/write/ledgers/${encodeURIComponent(ledgerId)}/reimbursement-claims/${encodeURIComponent(claimId)}`,
+    token,
+    { base_change_id: baseChangeId }
+  )
+}
