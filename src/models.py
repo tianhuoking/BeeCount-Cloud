@@ -631,6 +631,20 @@ class ReadTxProjection(Base):
     # 统计端 COALESCE 回退 amount)。账本维度统计读 native_amount,账户维度仍 amount。
     currency_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     native_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 报销与承担成员(M2)。member_sync_id 为 NULL 时语义是"本人"(与手机端
+    # transactions.memberId IS NULL 一致),不是"未指定";claim_sync_id 为 NULL
+    # 表示不属于任何报销单。reimbursement_status 值域 0=非报销 1=报销中
+    # 2=已报销,reimbursed_amount 是账本本位币口径的实收金额。
+    member_sync_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reimbursement_status: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), default=0
+    )
+    reimbursed_amount: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default=text("0"), default=0.0
+    )
+    reimbursement_claim_sync_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
 
 
 Index(

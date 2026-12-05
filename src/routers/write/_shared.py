@@ -924,6 +924,13 @@ def _projection_row_to_tx_dict(row: ReadTxProjection) -> dict[str, Any]:
         item["currencyCode"] = row.currency_code
     if row.native_amount is not None:
         item["nativeAmount"] = row.native_amount
+    # 报销与承担成员(M2):必须带齐,否则 web PATCH 只改备注时 prev_item 缺键,
+    # mutator 生成的 new_item 也不带,upsert 会把成员归属与报销状态清空
+    # (方案 ★4 在 web 写路径上的同一坑)。空串表达 NULL,与 full pull 一致。
+    item["memberId"] = row.member_sync_id or ""
+    item["reimbursementStatus"] = row.reimbursement_status or 0
+    item["reimbursedAmount"] = row.reimbursed_amount or 0.0
+    item["reimbursementClaimId"] = row.reimbursement_claim_sync_id or ""
     return item
 
 

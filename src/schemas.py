@@ -539,6 +539,12 @@ class ReadTransactionOut(BaseModel):
     # native_amount=折账本本位币快照(null 时前端 fallback 用 amount)。
     currency_code: str | None = None
     native_amount: float | None = None
+    # 报销与承担成员(M2)。member_sync_id 为 null 表示"本人",与手机端
+    # transactions.memberId IS NULL 同义;claim_sync_id 为 null 表示无报销单。
+    member_sync_id: str | None = None
+    reimbursement_status: int = 0
+    reimbursed_amount: float = 0.0
+    reimbursement_claim_sync_id: str | None = None
     last_change_id: int
     ledger_id: str | None = None
     ledger_name: str | None = None
@@ -828,6 +834,12 @@ class WriteTransactionCreateRequest(WriteBaseRequest):
     # 折账本本位币快照(前端按汇率算好传入)。不传 → item 不产生字段(旧行为)。
     currency_code: str | None = None
     native_amount: float | None = None
+    # 报销与承担成员(M2)。member_sync_id 传空串/null 表示"本人";
+    # reimbursement_status 0=非报销 1=报销中 2=已报销。
+    member_sync_id: str | None = None
+    reimbursement_status: int = Field(default=0, ge=0, le=2)
+    reimbursed_amount: float = 0.0
+    reimbursement_claim_sync_id: str | None = None
 
 
 class WriteTransactionUpdateRequest(WriteBaseRequest):
@@ -854,6 +866,11 @@ class WriteTransactionUpdateRequest(WriteBaseRequest):
     # 交易级多币种(0018):显式传入优先(mutator 不再联动);None = 不变。
     currency_code: str | None = None
     native_amount: float | None = None
+    # 报销与承担成员(M2):None = 不变。member_sync_id 空串 = 改回"本人"。
+    member_sync_id: str | None = None
+    reimbursement_status: int | None = Field(default=None, ge=0, le=2)
+    reimbursed_amount: float | None = None
+    reimbursement_claim_sync_id: str | None = None
 
 
 

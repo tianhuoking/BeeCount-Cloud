@@ -291,6 +291,13 @@ def upsert_tx(
         # 插入且旧 payload 无字段 → NULL(统计端 COALESCE 回退 amount)。
         "currency_code": _as_str(payload.get("currencyCode")),
         "native_amount": _as_float_or_none(payload.get("nativeAmount")),
+        # 报销与承担成员(M2)。_as_str 已把空串归为 None,正好对上
+        # memberId "" = 本人、claimId "" = 无单据 的 NULL 语义。
+        # 缺键保留由上游 merge_with_existing 负责(spec 已登记四字段)。
+        "member_sync_id": _as_str(payload.get("memberId")),
+        "reimbursement_status": _as_int(payload.get("reimbursementStatus"), default=0),
+        "reimbursed_amount": _as_float(payload.get("reimbursedAmount")),
+        "reimbursement_claim_sync_id": _as_str(payload.get("reimbursementClaimId")),
         "source_change_id": source_change_id,
     }
 

@@ -223,6 +223,13 @@ _LEDGER_MERGE_SPECS: dict[str, _MergeSpec] = {
         # _sync_native_amount_after_merge。
         ("currencyCode", "currency_code"),
         ("nativeAmount", "native_amount"),
+        # 报销与承担成员(M2)。必须登记,否则增量 push 只改备注时,merge 补不回
+        # 旧值,upsert 会把这四列整体覆盖成默认(方案 ★4)。空串/None 的语义:
+        # memberId 与 reimbursementClaimId 的 "" = 本人 / 无单据(落 NULL)。
+        ("memberId", "member_sync_id"),
+        ("reimbursementStatus", "reimbursement_status"),
+        ("reimbursedAmount", "reimbursed_amount"),
+        ("reimbursementClaimId", "reimbursement_claim_sync_id"),
     ]),
 }
 

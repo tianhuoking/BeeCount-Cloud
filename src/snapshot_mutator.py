@@ -48,6 +48,21 @@ def _to_float(raw: object) -> float:
     return 0.0
 
 
+def _to_int(raw: object, default: int = 0) -> int:
+    """宽松 int:None / 空串 / 非数字都落 default。报销状态 0–2 由 schema 校验,
+    这里只防 dict 直调绕过 Pydantic 的情况。"""
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, (int, float)):
+        return int(raw)
+    if isinstance(raw, str):
+        try:
+            return int(float(raw))
+        except ValueError:
+            return default
+    return default
+
+
 def _to_optional_float(raw: object) -> float | None:
     if raw is None:
         return None
@@ -337,6 +352,14 @@ def create_transaction(snapshot: dict, payload: dict) -> tuple[dict, str]:
     # serializer + projection.upsert_tx(读 excludeFromStats)对齐。create 默认 False。
     item["excludeFromStats"] = bool(payload.get("exclude_from_stats"))
     item["excludeFromBudget"] = bool(payload.get("exclude_from_budget"))
+    # 报销与承担成员(M2):web 新建默认"本人 + 非报销 + 无单据"。snapshot 用
+    # 空串表达 NULL,与 full pull 的 item 形状一致,手机端不会因缺键而保留旧值。
+    item["memberId"] = str(payload.get("member_sync_id") or "").strip()
+    item["reimbursementStatus"] = _to_int(payload.get("reimbursement_status"), 0)
+    item["reimbursedAmount"] = _to_float(payload.get("reimbursed_amount") or 0)
+    item["reimbursementClaimId"] = str(
+        payload.get("reimbursement_claim_sync_id") or ""
+    ).strip()
     _mark_entity_actor(item, payload, create=True)
     item = normalize_transaction_accounts(item)
 
@@ -463,6 +486,20 @@ def update_transaction(snapshot: dict, tx_id: str, payload: dict) -> dict:
     ):
         if req_key in payload and payload.get(req_key) is not None:
             item[snapshot_key] = bool(payload.get(req_key))
+    # 报销与承担成员(M2):None = 不变(由 exclude_unset 控制)。两个 syncId
+    # 字段空串 = 改回"本人"/清空单据,必须写 "" 而不是 pop,否则 projection
+    # 的 merge 会补回旧值。
+    for req_key, snapshot_key in (
+        ("member_sync_id", "memberId"),
+        ("reimbursement_claim_sync_id", "reimbursementClaimId"),
+    ):
+        if req_key in payload:
+            value = payload.get(req_key)
+            item[snapshot_key] = "" if value is None or str(value).strip() == "" else str(value).strip()
+    if payload.get("reimbursement_status") is not None:
+        item["reimbursementStatus"] = _to_int(payload.get("reimbursement_status"), 0)
+    if payload.get("reimbursed_amount") is not None:
+        item["reimbursedAmount"] = _to_float(payload.get("reimbursed_amount"))
     _mark_entity_actor(item, payload, create=False)
     item.update(normalize_transaction_accounts(item))
 

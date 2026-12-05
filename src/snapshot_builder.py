@@ -74,6 +74,12 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         ReadTxProjection.native_amount,
         ReadTxProjection.exclude_from_stats,
         ReadTxProjection.exclude_from_budget,
+        # 报销与承担成员(M2):full pull 重建时不带头四项的话,新 App 全量
+        # 同步后成员归属与报销状态全部丢失(apply 缺键保留本地值,旧值残留)。
+        ReadTxProjection.member_sync_id,
+        ReadTxProjection.reimbursement_status,
+        ReadTxProjection.reimbursed_amount,
+        ReadTxProjection.reimbursement_claim_sync_id,
     ).where(ReadTxProjection.ledger_id == ledger_id).order_by(
         ReadTxProjection.happened_at.desc(),
         ReadTxProjection.tx_index.desc(),
@@ -86,7 +92,9 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
          to_sid, to_name,
          tags_csv, tag_ids_json, attachments_json,
          tx_index, created_by,
-         currency_code, native_amount, exclude_from_stats, exclude_from_budget) = row
+         currency_code, native_amount, exclude_from_stats, exclude_from_budget,
+         member_sync_id, reimbursement_status, reimbursed_amount,
+         reimbursement_claim_sync_id) = row
         item: dict[str, Any] = {
             "syncId": sync_id,
             "type": tx_type,
@@ -94,6 +102,12 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
             "happenedAt": _to_iso_utc(happened_at),
             "excludeFromStats": bool(exclude_from_stats),
             "excludeFromBudget": bool(exclude_from_budget),
+            # 四字段无条件下发(方案 §4.2):NULL 用空串表达,让对端能区分
+            # "改成默认值"与"没改",与 excludeFromStats 的处理一致。
+            "memberId": member_sync_id or "",
+            "reimbursementStatus": reimbursement_status or 0,
+            "reimbursedAmount": reimbursed_amount or 0.0,
+            "reimbursementClaimId": reimbursement_claim_sync_id or "",
         }
         if note is not None:
             item["note"] = note
