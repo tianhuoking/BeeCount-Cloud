@@ -324,6 +324,16 @@ def export_workspace_transactions_csv(
     account_sync_id: str | None = Query(default=None),
     amount_min: float | None = Query(default=None),
     amount_max: float | None = Query(default=None),
+    reimbursement_status: int | None = Query(
+        default=None,
+        ge=0,
+        le=2,
+        description="报销状态(M5)导出过滤:0=非报销 1=报销中 2=已报销",
+    ),
+    member_sync_id: str | None = Query(
+        default=None,
+        description="承担成员 syncId 导出过滤;空串 = 只导出'本人'",
+    ),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     tz_offset_minutes: int = Query(
@@ -448,6 +458,16 @@ def export_workspace_transactions_csv(
             query = query.where(ReadTxProjection.amount >= amount_min)
         if amount_max is not None:
             query = query.where(ReadTxProjection.amount <= amount_max)
+        # 报销 / 承担成员(M5):与列表接口同语义,空串 = 只筛"本人"。
+        if reimbursement_status is not None:
+            query = query.where(
+                ReadTxProjection.reimbursement_status == reimbursement_status
+            )
+        if member_sync_id is not None:
+            if member_sync_id == "":
+                query = query.where(ReadTxProjection.member_sync_id.is_(None))
+            else:
+                query = query.where(ReadTxProjection.member_sync_id == member_sync_id)
         if date_from is not None:
             query = query.where(ReadTxProjection.happened_at >= date_from)
         if date_to is not None:

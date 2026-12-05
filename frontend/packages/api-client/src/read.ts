@@ -340,6 +340,10 @@ export type DownloadCsvOptions = {
   tagSyncId?: string
   amountMin?: number
   amountMax?: number
+  /** 报销状态(M5):0/1/2。 */
+  reimbursementStatus?: 0 | 1 | 2
+  /** 承担成员 syncId(M5);空串 = 只筛「本人」。 */
+  memberSyncId?: string
   /** 客户端本地时区偏移,Time 列按这个折算。默认 -getTimezoneOffset() */
   tzOffsetMinutes?: number
   /** 表头 / Type 列语言。zh-CN / zh-TW / en;省略走 server 默认(en) */
@@ -385,6 +389,10 @@ export async function downloadWorkspaceTransactionsCsv(
       query.set('amount_min', `${options.amountMin}`)
     if (typeof options.amountMax === 'number')
       query.set('amount_max', `${options.amountMax}`)
+    if (typeof options.reimbursementStatus === 'number')
+      query.set('reimbursement_status', `${options.reimbursementStatus}`)
+    if (typeof options.memberSyncId === 'string')
+      query.set('member_sync_id', options.memberSyncId)
   }
   const tzOffset =
     typeof options.tzOffsetMinutes === 'number'

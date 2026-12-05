@@ -143,12 +143,17 @@ type TxFilter = {
   tagSyncId: string
   /** 标签显示名(同上,UI 维度)。 */
   tagName: string
+  /** 报销状态(M5)。'' = 不限;'0'/'1'/'2' 对应不需要报销/报销中/已报销。 */
+  reimbursementStatus: '' | '0' | '1' | '2'
+  /** 承担成员 syncId(M5)。'' = 不限;'__self__' = 只筛本人(member_sync_id IS NULL)。 */
+  memberSyncId: string
 }
 
 const TX_PAGE_SIZE_DEFAULT = 20
 // v1 → v2:加了 amount range / date range / category / tag 过滤,key 升版避免
 // 旧 storage 数据 partial 回填出空字段。
-const TX_FILTER_STORAGE_PREFIX = 'beecount:web:txFilter:v2'
+// v2 → v3:加了报销状态 / 承担成员过滤(M5),同理升版。
+const TX_FILTER_STORAGE_PREFIX = 'beecount:web:txFilter:v3'
 
 function defaultTxFilter(): TxFilter {
   return {
@@ -163,6 +168,8 @@ function defaultTxFilter(): TxFilter {
     categoryName: '',
     tagSyncId: '',
     tagName: '',
+    reimbursementStatus: '',
+    memberSyncId: '',
   }
 }
 
@@ -192,6 +199,13 @@ function parseStoredTxFilter(raw: string | null): TxFilter | null {
       categoryName: typeof parsed.categoryName === 'string' ? parsed.categoryName : '',
       tagSyncId: typeof parsed.tagSyncId === 'string' ? parsed.tagSyncId : '',
       tagName: typeof parsed.tagName === 'string' ? parsed.tagName : '',
+      reimbursementStatus:
+        parsed.reimbursementStatus === '0' ||
+        parsed.reimbursementStatus === '1' ||
+        parsed.reimbursementStatus === '2'
+          ? parsed.reimbursementStatus
+          : '',
+      memberSyncId: typeof parsed.memberSyncId === 'string' ? parsed.memberSyncId : '',
     }
   } catch {
     return null
@@ -664,6 +678,18 @@ export function TransactionsPage() {
           amountMax: Number.isFinite(maxNum) && txFilterApplied.amountMax ? maxNum : undefined,
           dateFrom: dateFromIso,
           dateTo: dateToIso,
+          // 报销状态(M5):'0'/'1'/'2' 才传,'' = 不限。
+          reimbursementStatus:
+            txFilterApplied.reimbursementStatus === ''
+              ? undefined
+              : (Number(txFilterApplied.reimbursementStatus) as 0 | 1 | 2),
+          // 承担成员:'__self__' 传空串 —— 服务端把空串解释成 member_sync_id IS NULL。
+          memberSyncId:
+            txFilterApplied.memberSyncId === ''
+              ? undefined
+              : txFilterApplied.memberSyncId === '__self__'
+                ? ''
+                : txFilterApplied.memberSyncId,
           limit: txPageSize,
           offset: (txPage - 1) * txPageSize
         }),
@@ -1130,7 +1156,9 @@ export function TransactionsPage() {
     Number(Boolean(txFilterApplied.dateFrom)) +
     Number(Boolean(txFilterApplied.dateTo)) +
     Number(Boolean(txFilterApplied.categorySyncId)) +
-    Number(Boolean(txFilterApplied.tagSyncId))
+    Number(Boolean(txFilterApplied.tagSyncId)) +
+    Number(Boolean(txFilterApplied.reimbursementStatus)) +
+    Number(Boolean(txFilterApplied.memberSyncId))
 
   const onOpenTxFilter = () => {
     // draft 必须 mirror 全部 applied 字段(原版只搬 q/txType/accountName,
@@ -1729,6 +1757,18 @@ export function TransactionsPage() {
                             amountMax: filter.amountMax
                               ? Number(filter.amountMax)
                               : undefined,
+                            // 报销状态 / 承担成员(M5):保持"所见即所得",
+                            // 筛选后导出的 CSV 与列表行一致。
+                            reimbursementStatus:
+                              filter.reimbursementStatus === ''
+                                ? undefined
+                                : (Number(filter.reimbursementStatus) as 0 | 1 | 2),
+                            memberSyncId:
+                              filter.memberSyncId === ''
+                                ? undefined
+                                : filter.memberSyncId === '__self__'
+                                  ? ''
+                                  : filter.memberSyncId,
                             lang: locale,
                           })
                           toast.success(t('export.csv.success'))
@@ -2107,6 +2147,55 @@ export function TransactionsPage() {
                   </Button>
                 ) : null}
               </div>
+            </div>
+            {/* 报销状态 + 承担成员(M5) — 对账用:定位"报销中一直没结清"
+                以及"某个成员垫了哪些还没报"。成员下拉只列活跃成员,
+                另给"本人"一项(服务端按 member_sync_id IS NULL 处理)。 */}
+            <div className="space-y-1">
+              <Label>{t('transactions.table.reimbursement')}</Label>
+              <Select
+                value={txFilterDraft.reimbursementStatus || 'all'}
+                onValueChange={(value) =>
+                  setTxFilterDraft((prev) => ({
+                    ...prev,
+                    reimbursementStatus: (value === 'all' ? '' : value) as TxFilter['reimbursementStatus'],
+                  }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('shell.filter.all')}</SelectItem>
+                  <SelectItem value="0">{t('reimbursements.status.none')}</SelectItem>
+                  <SelectItem value="1">{t('reimbursements.status.pending')}</SelectItem>
+                  <SelectItem value="2">{t('reimbursements.status.done')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>{t('transactions.table.member')}</Label>
+              <Select
+                value={txFilterDraft.memberSyncId || 'all'}
+                onValueChange={(value) =>
+                  setTxFilterDraft((prev) => ({ ...prev, memberSyncId: value === 'all' ? '' : value }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('shell.filter.all')}</SelectItem>
+                  <SelectItem value="__self__">{t('reimbursements.memberSelf')}</SelectItem>
+                  {members
+                    .filter((m) => m.isActive)
+                    .map((m) => (
+                      <SelectItem key={m.syncId} value={m.syncId}>
+                        {m.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <DialogFooter>
