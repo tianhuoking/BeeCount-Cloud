@@ -142,6 +142,30 @@ def test_delete_removes_row():
     assert build(db, db.get(Ledger, LEDGER_ID))["claims"] == []
 
 
+def test_overwrite_marks_voided_with_supersede_link():
+    """M4：手机端覆盖后推的是 update(partial)，只带 status + supersededBySyncId。
+
+    其余字段必须由 merge 从既有行补回，否则一次覆盖会把单据金额、账户、
+    备注全冲掉。
+    """
+    db = make_db()
+    push(db, FULL)
+    push(db, {"status": "voided", "supersededBySyncId": "clm-2"})
+
+    row = claim_row(db)
+    assert row.status == "voided"
+    assert row.superseded_by_sync_id == "clm-2"
+    assert row.total_received == 500.0
+    assert row.amount == 620.0
+    assert row.account_sync_id == "acc-1"
+    assert row.note == "三月报销"
+
+    item = claim_in_snapshot(db)
+    assert item["status"] == "voided"
+    assert item["supersededBySyncId"] == "clm-2"
+    assert item["totalReceived"] == 500.0
+
+
 def test_mutator_create_validates_and_defaults():
     snapshot = {"version": 2, "items": [], "accounts": [], "categories": [],
                 "tags": [], "members": [], "budgets": [], "claims": []}
