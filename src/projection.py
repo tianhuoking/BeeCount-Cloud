@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -28,6 +28,7 @@ from .models import (
     Ledger,
     ReadBudgetProjection,
     ReadTxProjection,
+    ReimbursementClaimProjection,
     UserAccountProjection,
     UserCategoryProjection,
     UserExchangeRateProjection,
@@ -545,6 +546,64 @@ def upsert_budget(
         "source_change_id": source_change_id,
     }
     _upsert(db, ReadBudgetProjection, ("ledger_id", "sync_id"), values)
+
+
+def _parse_date_or_none(value: Any) -> date | None:
+    """``receivedAt`` 是 date-only 字符串(``2026-12-05``)。
+
+    也容忍完整 ISO:落库只保留日期,到账"哪一天"是业务语义,时区不该参与。
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def upsert_reimbursement_claim(
+    db: Session,
+    *,
+    ledger_id: str,
+    user_id: str,
+    source_change_id: int,
+    payload: dict[str, Any],
+) -> None:
+    """报销单(到账登记)投影写入(M3)。
+
+    ``status`` 缺省 active;撤销是 update 把 status 改成 voided,**不是 delete**
+    —— 删行会让对端无法区分"撤销"与"还没同步到",也会让引用它的交易悬空。
+    """
+    sync_id = _as_str(payload.get("syncId"))
+    if sync_id is None:
+        return
+    values = {
+        "ledger_id": ledger_id,
+        "sync_id": sync_id,
+        "user_id": user_id,
+        "received_at": _parse_date_or_none(payload.get("receivedAt")),
+        "total_received": _as_float(payload.get("totalReceived"))
+        if payload.get("totalReceived") is not None
+        else 0.0,
+        "currency_code": _as_str(payload.get("currencyCode")) or "CNY",
+        "amount": _as_float(payload.get("amount"))
+        if payload.get("amount") is not None
+        else 0.0,
+        "account_sync_id": _as_str(payload.get("accountId")),
+        "note": _as_str(payload.get("note")),
+        "status": _as_str(payload.get("status")) or "active",
+        "superseded_by_sync_id": _as_str(payload.get("supersededBySyncId")),
+        "created_at": _parse_dt_or_none(payload.get("createdAt")),
+        "source_change_id": source_change_id or 0,
+    }
+    _upsert(db, ReimbursementClaimProjection, ("ledger_id", "sync_id"), values)
 
 
 def delete_entity(

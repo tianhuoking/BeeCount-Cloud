@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from sqlalchemy import false as sa_false
 
+from ...models import ReimbursementClaimProjection
+from ...schemas import ReadReimbursementClaimOut
 from ._shared import *  # noqa: F401,F403 — imports + helpers + router
 
 
@@ -526,6 +528,58 @@ def list_budgets(
             )
         )
     return results
+
+
+@router.get(
+    "/ledgers/{ledger_external_id}/reimbursement-claims",
+    response_model=list[ReadReimbursementClaimOut],
+)
+def list_reimbursement_claims(
+    ledger_external_id: str,
+    include_voided: bool = False,
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ReadReimbursementClaimOut]:
+    """报销单列表(M3)。
+
+    默认只返回 `active`;`include_voided=true` 时连撤销单一并返回 —— 撤销单
+    留在表里作审计与覆盖链对照,不物理删除。到账流水不在这个列表里,它们是
+    普通交易,走 `/transactions`。
+    """
+    is_admin = _is_admin(current_user)
+    ledger, _ = _require_ledger(
+        db,
+        user_id=current_user.id,
+        ledger_external_id=ledger_external_id,
+        is_admin=is_admin,
+    )
+
+    stmt = select(ReimbursementClaimProjection).where(
+        ReimbursementClaimProjection.ledger_id == ledger.id
+    )
+    if not include_voided:
+        stmt = stmt.where(ReimbursementClaimProjection.status == "active")
+    stmt = stmt.order_by(
+        ReimbursementClaimProjection.received_at.desc(),
+        ReimbursementClaimProjection.sync_id.desc(),
+    )
+    rows = db.scalars(stmt).all()
+    return [
+        ReadReimbursementClaimOut(
+            sync_id=r.sync_id,
+            received_at=r.received_at,
+            total_received=float(r.total_received or 0),
+            currency_code=r.currency_code or "CNY",
+            amount=float(r.amount or 0),
+            account_sync_id=r.account_sync_id,
+            note=r.note,
+            status=r.status or "active",
+            superseded_by_sync_id=r.superseded_by_sync_id,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
 
 
 @router.get(

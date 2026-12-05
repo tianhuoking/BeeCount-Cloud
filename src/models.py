@@ -1,10 +1,11 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -866,6 +867,43 @@ Index(
     ReadBudgetProjection.ledger_id,
     ReadBudgetProjection.category_sync_id,
 )
+
+
+class ReimbursementClaimProjection(Base):
+    """报销单(到账登记)的 ledger-scope 读模型(M3)。
+
+    ``status`` 是撤销的权威状态(active / voided):撤销不物理删行 —— 删了
+    对端无法区分"被撤销"与"还没同步到",而且引用它的交易会失去单据。
+    ``superseded_by_sync_id`` 记录覆盖链(M4 写入)。
+
+    到账流水本身是普通 transaction,不在这里落;本表只承载单据头。
+    """
+
+    __tablename__ = "reimbursement_claim_projection"
+
+    ledger_id: Mapped[str] = mapped_column(
+        ForeignKey("ledgers.id", ondelete="CASCADE"), primary_key=True
+    )
+    sync_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    received_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    total_received: Mapped[float] = mapped_column(Float, default=0.0)
+    currency_code: Mapped[str] = mapped_column(String(8), default="CNY")
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    account_sync_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), default="active", server_default="active"
+    )
+    superseded_by_sync_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    source_change_id: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 # ============================================================================

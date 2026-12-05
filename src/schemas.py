@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -999,6 +999,48 @@ class WorkspaceMemberOut(BaseModel):
     sortOrder: int = 0
     isSelf: bool = False
     isActive: bool = True
+
+
+class WriteReimbursementClaimCreateRequest(WriteBaseRequest):
+    """新建报销单(到账登记头)。
+
+    到账流水不在这个请求里 —— 它们是普通交易,由交易路由另行写入。这里只
+    落单据头,total_received 是账本本位币口径的到账总额。
+    """
+
+    received_at: date
+    total_received: float = Field(gt=0)
+    currency_code: str = "CNY"
+    amount: float = Field(gt=0)
+    account_id: str | None = None
+    note: str | None = None
+
+
+class WriteReimbursementClaimUpdateRequest(WriteBaseRequest):
+    """更新单据。None = 不变;status 只允许 active → voided 单向。"""
+
+    received_at: date | None = None
+    total_received: float | None = Field(default=None, gt=0)
+    currency_code: str | None = None
+    amount: float | None = Field(default=None, gt=0)
+    account_id: str | None = None
+    note: str | None = None
+    status: Literal["active", "voided"] | None = None
+
+
+class ReadReimbursementClaimOut(BaseModel):
+    """报销单读模型。account_sync_id 为 null 表示账户已删。"""
+
+    sync_id: str
+    received_at: date | None = None
+    total_received: float = 0.0
+    currency_code: str = "CNY"
+    amount: float = 0.0
+    account_sync_id: str | None = None
+    note: str | None = None
+    status: str = "active"
+    superseded_by_sync_id: str | None = None
+    created_at: datetime | None = None
 
 
 class AdminDeviceOut(BaseModel):

@@ -19,6 +19,7 @@ from .models import (
     Ledger,
     ReadBudgetProjection,
     ReadTxProjection,
+    ReimbursementClaimProjection,
     SyncChange,
     UserAccountProjection,
     UserCategoryProjection,
@@ -332,6 +333,52 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         b["enabled"] = bool(enabled)
         budgets.append(b)
 
+    # Claims(M3)—— 报销单头。到账流水本身在 items 里(普通 transaction)。
+    # receivedAt 发 date-only:mobile 端按"到账哪一天"落地,不做时区平移。
+    claims: list[dict[str, Any]] = []
+    claim_stmt = select(
+        ReimbursementClaimProjection.sync_id,
+        ReimbursementClaimProjection.received_at,
+        ReimbursementClaimProjection.total_received,
+        ReimbursementClaimProjection.currency_code,
+        ReimbursementClaimProjection.amount,
+        ReimbursementClaimProjection.account_sync_id,
+        ReimbursementClaimProjection.note,
+        ReimbursementClaimProjection.status,
+        ReimbursementClaimProjection.superseded_by_sync_id,
+        ReimbursementClaimProjection.created_at,
+    ).where(ReimbursementClaimProjection.ledger_id == ledger_id)
+    for (
+        sid,
+        received_at,
+        total_received,
+        currency_code,
+        amount,
+        account_sid,
+        note,
+        status,
+        superseded_by,
+        created_at,
+    ) in db.execute(claim_stmt).all():
+        c: dict[str, Any] = {
+            "syncId": sid,
+            "totalReceived": total_received or 0.0,
+            "currencyCode": currency_code or "CNY",
+            "amount": amount or 0.0,
+            # 空串表达 NULL,与 mobile serializeReimbursementClaim 对齐。
+            "accountId": account_sid or "",
+            "status": status or "active",
+        }
+        if received_at is not None:
+            c["receivedAt"] = received_at.isoformat()
+        if note:
+            c["note"] = note
+        if superseded_by:
+            c["supersededBySyncId"] = superseded_by
+        if created_at is not None:
+            c["createdAt"] = _to_iso_utc(created_at)
+        claims.append(c)
+
     return {
         # ledgerSyncId 给 mutator 用 —— 新建预算时要把它写进 budget payload,
         # 让 mobile sync_engine._applyBudgetChange 能解析本地 ledger int id。
@@ -346,6 +393,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         "tags": tags,
         "members": members,
         "budgets": budgets,
+        "claims": claims,
     }
 
 

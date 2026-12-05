@@ -49,6 +49,7 @@ from .models import (
     Ledger,
     ReadBudgetProjection,
     ReadTxProjection,
+    ReimbursementClaimProjection,
     SyncChange,
     UserAccountProjection,
     UserCategoryProjection,
@@ -62,7 +63,7 @@ from .time_utils import as_utc
 
 # 哪些 entity_type 可以走单条 change 的 projection 应用(其它 entity
 # 比如 ``ledger_snapshot`` 是 sync_changes 里的元数据行,不走这条路径)。
-INDIVIDUAL_ENTITY_TYPES = {"transaction", "account", "category", "tag", "member", "budget", "ledger", "exchange_rate_override"}
+INDIVIDUAL_ENTITY_TYPES = {"transaction", "account", "category", "tag", "member", "budget", "ledger", "exchange_rate_override", "reimbursement_claim"}
 
 # user-global entity 类型白名单 —— 跟 mobile lib/cloud/sync/change_tracker.dart
 # 的 userGlobalEntityTypes 保持一致。push 路径按这个集合分流到 user-scope 应用。
@@ -98,6 +99,17 @@ def _json_loads_safe(value: Any) -> Any:
 def _isoformat_or_none(value: Any) -> Optional[str]:
     """Projection timestamps must identify the same instant on every device."""
     return as_utc(value).isoformat() if value is not None else None
+
+
+def _date_only_or_none(value: Any) -> Optional[str]:
+    """date 列 merge 回 payload 时还原成 date-only 字符串。
+
+    ``receivedAt`` 是"到账哪一天"的业务日期,不该带时间与时区;upsert 侧
+    再用 ``projection._parse_date_or_none`` 转回 date。
+    """
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
 # _FieldSpec 的形态二选一:
@@ -231,6 +243,21 @@ _LEDGER_MERGE_SPECS: dict[str, _MergeSpec] = {
         ("reimbursedAmount", "reimbursed_amount"),
         ("reimbursementClaimId", "reimbursement_claim_sync_id"),
     ]),
+    # 报销单(M3)。两处必须进 spec:
+    # 1. status —— 撤销是 update 改 voided,缺键保留,不能被冲回 active;
+    # 2. receivedAt 是 date-only,merge 回 payload 时还原成 "YYYY-MM-DD"。
+    "reimbursement_claim": _MergeSpec(ReimbursementClaimProjection, [
+        ("syncId", "sync_id"),
+        ("receivedAt", "received_at", _date_only_or_none),
+        ("totalReceived", "total_received"),
+        ("currencyCode", "currency_code"),
+        ("amount", "amount"),
+        ("accountId", "account_sync_id"),
+        ("note", "note"),
+        ("status", "status"),
+        ("supersededBySyncId", "superseded_by_sync_id"),
+        ("createdAt", "created_at", _isoformat_or_none),
+    ]),
 }
 
 
@@ -248,6 +275,7 @@ _USER_UPSERT_DISPATCH: dict[str, Callable] = {
 _LEDGER_UPSERT_DISPATCH: dict[str, Callable] = {
     "budget": projection.upsert_budget,
     "transaction": projection.upsert_tx,
+    "reimbursement_claim": projection.upsert_reimbursement_claim,
 }
 
 
@@ -367,9 +395,27 @@ def _delete_user_exchange_rate_override(db: Session, user_id: str, sync_id: str)
     )
 
 
+def _delete_reimbursement_claim(
+    db: Session, ledger_id: str, sync_id: str, user_id: str
+) -> None:
+    """报销单 delete。
+
+    正常路径下撤销走的是 upsert(status=voided),这里只兜住历史上的物理
+    删除型 change,避免整批 pull 因未知实体类型失败。
+    """
+    projection.delete_entity(
+        db, ReimbursementClaimProjection, ledger_id=ledger_id, sync_id=sync_id
+    )
+    _compact_entity_upsert_events(
+        db, user_id=user_id, entity_type="reimbursement_claim",
+        entity_sync_id=sync_id,
+    )
+
+
 _LEDGER_DELETE_DISPATCH: dict[str, Callable[[Session, str, str, str], None]] = {
     "transaction": _delete_tx,
     "budget": _delete_budget,
+    "reimbursement_claim": _delete_reimbursement_claim,
 }
 
 

@@ -46,6 +46,7 @@ from ...models import (
     Ledger,
     LedgerMember,
     ReadTxProjection,
+    ReimbursementClaimProjection,
     SyncChange,
     SyncPushIdempotency,
     User,
@@ -63,6 +64,8 @@ from ...schemas import (
     WriteLedgerMetaUpdateRequest,
     WriteMemberCreateRequest,
     WriteMemberUpdateRequest,
+    WriteReimbursementClaimCreateRequest,
+    WriteReimbursementClaimUpdateRequest,
     WriteTagCreateRequest,
     WriteTagUpdateRequest,
     WriteTransactionCreateRequest,
@@ -77,12 +80,14 @@ from ...snapshot_mutator import (
     create_budget,
     create_category,
     create_member,
+    create_reimbursement_claim,
     create_tag,
     create_transaction,
     delete_account,
     delete_budget,
     delete_category,
     delete_member,
+    delete_reimbursement_claim,
     delete_tag,
     delete_transaction,
     ensure_snapshot_v2,
@@ -90,6 +95,7 @@ from ...snapshot_mutator import (
     update_budget,
     update_category,
     update_member,
+    update_reimbursement_claim,
     update_tag,
     update_transaction,
 )
@@ -156,10 +162,18 @@ _USER_PROJECTION_DELETERS: dict[str, Any] = {
 _LEDGER_PROJECTION_UPSERTERS: dict[str, Any] = {
     "transaction": projection.upsert_tx,
     "budget": projection.upsert_budget,
+    "reimbursement_claim": projection.upsert_reimbursement_claim,
 }
 _LEDGER_PROJECTION_DELETERS: dict[str, Any] = {
     "transaction": projection.delete_tx,
     "budget": projection.delete_budget,
+    # 撤销走 update(status=voided);这个只在物理清理时用。
+    "reimbursement_claim": lambda db, ledger_id, sync_id: projection.delete_entity(
+        db,
+        ReimbursementClaimProjection,
+        ledger_id=ledger_id,
+        sync_id=sync_id,
+    ),
 }
 
 # tx 里的 denormalized 字段 —— 当 account/category/tag rename 时,
@@ -412,6 +426,13 @@ def _emit_entity_diffs(
     _diff_entity_list(db, ledger, current_user, device_id, now,
                       prev.get("members") or [], next_snapshot.get("members") or [],
                       "member", emitted_ids)
+
+    # claim 必须排在 transaction 之前 —— mobile 逐条 apply 时,交易的
+    # reimbursementClaimId 要靠它解析本地 id(方案 §5.5 的 pull 顺序
+    # member → claim → transaction)。
+    _diff_entity_list(db, ledger, current_user, device_id, now,
+                      prev.get("claims") or [], next_snapshot.get("claims") or [],
+                      "reimbursement_claim", emitted_ids)
 
     # Rename cascade via SQL batch,放在 tx diff 之前 —— 保证 tx diff 跳过的
     # cascade 行已经被刷新过。user-global 重构后 rename_cascade_* 按 user_id
@@ -973,7 +994,7 @@ async def _commit_write(
         snapshot = snapshot_builder.build(db, ledger)
         # Shallow-per-entity copy for diffing(mutator 会原地改 items[i] 等)
         prev_snapshot = {**snapshot}
-        for _k in ("items", "accounts", "categories", "tags", "members", "budgets"):
+        for _k in ("items", "accounts", "categories", "tags", "members", "budgets", "claims"):
             arr = snapshot.get(_k)
             if isinstance(arr, list):
                 prev_snapshot[_k] = [dict(e) if isinstance(e, dict) else e for e in arr]
@@ -1320,6 +1341,8 @@ __all__ = [
     'WriteTagUpdateRequest',
     'WriteTransactionCreateRequest',
     'WriteTransactionUpdateRequest',
+    'WriteReimbursementClaimCreateRequest',
+    'WriteReimbursementClaimUpdateRequest',
     'SCOPE_APP_WRITE',
     'SCOPE_WEB_WRITE',
     'projection',
@@ -1329,12 +1352,14 @@ __all__ = [
     'create_budget',
     'create_category',
     'create_member',
+    'create_reimbursement_claim',
     'create_tag',
     'create_transaction',
     'delete_account',
     'delete_budget',
     'delete_category',
     'delete_member',
+    'delete_reimbursement_claim',
     'delete_tag',
     'delete_transaction',
     'ensure_snapshot_v2',
@@ -1342,6 +1367,7 @@ __all__ = [
     'update_budget',
     'update_category',
     'update_member',
+    'update_reimbursement_claim',
     'update_tag',
     'update_transaction',
     'logger',

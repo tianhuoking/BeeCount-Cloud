@@ -989,6 +989,120 @@ def delete_member(snapshot: dict, member_id: str, payload: dict | None = None) -
 
 
 # ============================================================================
+# Reimbursement claims(M3)—— 单据头。到账流水是普通 transaction,由交易路由
+# 写入;这里只管 claim 本身。撤销 = update status='voided',不物理删除。
+# ============================================================================
+
+_CLAIM_STATUSES = {"active", "voided"}
+
+
+def _normalize_claim_status(raw: object, default: str = "active") -> str:
+    s = str(raw or "").strip().lower()
+    return s if s in _CLAIM_STATUSES else default
+
+
+def _normalize_claim_date(raw: object) -> str:
+    """到账日期:date-only(YYYY-MM-DD)。带时间时截到日,不做时区换算。"""
+    value = str(raw or "").strip()
+    if not value:
+        raise ValueError("write validation failed: received_at is required")
+    candidate = value[:10]
+    try:
+        datetime.strptime(candidate, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError("write validation failed: received_at must be YYYY-MM-DD") from exc
+    return candidate
+
+
+def create_reimbursement_claim(snapshot: dict, payload: dict) -> tuple[dict, str]:
+    target = ensure_snapshot_v2(snapshot)
+    claims = _ensure_list(target, "claims")
+    total_received = _to_optional_float(payload.get("total_received"))
+    if total_received is None or total_received <= 0:
+        raise ValueError("write validation failed: total_received must be > 0")
+    amount = _to_optional_float(payload.get("amount"))
+    if amount is None or amount <= 0:
+        raise ValueError("write validation failed: amount must be > 0")
+    claim = {
+        "syncId": _new_sync_id("clm"),
+        "receivedAt": _normalize_claim_date(payload.get("received_at")),
+        "totalReceived": total_received,
+        "currencyCode": (
+            _to_optional_str(payload.get("currency_code")) or "CNY"
+        ).upper(),
+        "amount": amount,
+        # 空串表达 NULL(账户已删),与 mobile serialize 一致。
+        "accountId": _to_optional_str(payload.get("account_id")) or "",
+        "status": "active",
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    note = _to_optional_str(payload.get("note"))
+    if note:
+        claim["note"] = note
+    _mark_entity_actor(claim, payload, create=True)
+    claims.append(claim)
+    return target, claim["syncId"]
+
+
+def update_reimbursement_claim(snapshot: dict, claim_id: str, payload: dict) -> dict:
+    target = ensure_snapshot_v2(snapshot)
+    claims = _ensure_list(target, "claims")
+    _, claim = _find_by_sync_id(claims, claim_id, expected_prefix="clm")
+    _assert_actor_can_modify(claim, payload)
+
+    if "received_at" in payload:
+        claim["receivedAt"] = _normalize_claim_date(payload.get("received_at"))
+    if "total_received" in payload:
+        total_received = _to_optional_float(payload.get("total_received"))
+        if total_received is None or total_received <= 0:
+            raise ValueError("write validation failed: total_received must be > 0")
+        claim["totalReceived"] = total_received
+    if "amount" in payload:
+        amount = _to_optional_float(payload.get("amount"))
+        if amount is None or amount <= 0:
+            raise ValueError("write validation failed: amount must be > 0")
+        claim["amount"] = amount
+    if "currency_code" in payload:
+        claim["currencyCode"] = (
+            _to_optional_str(payload.get("currency_code")) or "CNY"
+        ).upper()
+    if "account_id" in payload:
+        claim["accountId"] = _to_optional_str(payload.get("account_id")) or ""
+    if "note" in payload:
+        note = _to_optional_str(payload.get("note"))
+        if note:
+            claim["note"] = note
+        else:
+            claim.pop("note", None)
+    if "status" in payload:
+        new_status = _normalize_claim_status(payload.get("status"))
+        # 撤销是单向的:voided 不能改回 active(D4:回退靠冲销留痕,不靠复活)。
+        if claim.get("status") == "voided" and new_status != "voided":
+            raise ValueError(
+                "write validation failed: voided claim cannot be reactivated"
+            )
+        claim["status"] = new_status
+    _mark_entity_actor(claim, payload, create=False)
+    return target
+
+
+def delete_reimbursement_claim(
+    snapshot: dict, claim_id: str, payload: dict | None = None
+) -> dict:
+    """物理删除单据。
+
+    正常撤销走 update(status=voided);这个入口留给"登记错了、没有任何流水"
+    的清理场景,以及历史 delete change 的对齐。有到账流水引用时应当先撤销。
+    """
+    target = ensure_snapshot_v2(snapshot)
+    claims = _ensure_list(target, "claims")
+    idx, claim = _find_by_sync_id(claims, claim_id, expected_prefix="clm")
+    _assert_actor_can_modify(claim, payload or {})
+    claims.pop(idx)
+    return target
+
+
+# ============================================================================
 # Budgets —— 跟 mobile lib/data/db.dart Budget 表对齐:type / categoryId /
 # amount / period / startDay / enabled。snapshot 用 driftCamel(categoryId,
 # startDay)。type='total' 在每个账本只允许一条;'category' 同一 categoryId
