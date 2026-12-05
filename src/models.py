@@ -15,6 +15,8 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
     false,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -776,6 +778,54 @@ class UserTagProjection(Base):
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     source_change_id: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class UserMemberProjection(Base):
+    """承担成员(user-scope）。与 account / category / tag 同构:全局共用、
+    不按账本隔离,PK=(user_id, sync_id)。
+
+    ``is_self`` 表示"本人"。业务约束:一个 user 至多一行 True,且
+    ``read_tx_projection.member_sync_id IS NULL`` 的语义就是"本人"。
+
+    该约束由 (user_id) WHERE is_self 的部分唯一索引兜底(0028 迁移),但
+    **索引不是唯一手段**:所有写入路径必须先在同一事务里清旧 self 再写新行
+    (见 ``projection.upsert_member``),否则新 self 先到会直接撞索引。
+    """
+
+    __tablename__ = "user_member_projection"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    sync_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # ARGB 显示色,对齐 mobile Members.color(Integer),不是 tag 的字符串色值。
+    color: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), default=0
+    )
+    is_self: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false(), default=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=true(), default=True
+    )
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    source_change_id: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+Index(
+    "uq_user_member_self",
+    UserMemberProjection.user_id,
+    unique=True,
+    postgresql_where=text("is_self"),
+    sqlite_where=text("is_self"),
+)
 
 
 class ReadBudgetProjection(Base):

@@ -788,6 +788,40 @@ def list_workspace_categories(
     return all_categories[offset : offset + limit]
 
 
+@router.get("/workspace/members", response_model=list[WorkspaceMemberOut])
+def list_workspace_members(
+    _scopes: set[str] = Depends(_READ_SCOPE_DEP),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[WorkspaceMemberOut]:
+    """承担成员名单。
+
+    成员是 user-global(全局共用、不按账本隔离),所以不像 accounts/tags 那样
+    带 ledger_id 过滤 —— 一次返回该用户的整套名单,前端按账本场景自行筛选。
+    """
+    rows = db.scalars(
+        select(UserMemberProjection)
+        .where(UserMemberProjection.user_id == current_user.id)
+        .order_by(UserMemberProjection.sort_order.asc())
+    ).all()
+    out: list[WorkspaceMemberOut] = []
+    for row in rows:
+        name = (row.name or "").strip()
+        if not name:
+            continue
+        out.append(
+            WorkspaceMemberOut(
+                syncId=row.sync_id,
+                name=name,
+                color=row.color,
+                sortOrder=int(row.sort_order or 0),
+                isSelf=bool(row.is_self),
+                isActive=bool(row.is_active),
+            )
+        )
+    return out
+
+
 @router.get("/workspace/tags", response_model=list[WorkspaceTagOut])
 def list_workspace_tags(
     ledger_id: str | None = Query(default=None),

@@ -953,6 +953,37 @@ class WriteTagUpdateRequest(WriteBaseRequest):
     color: str | None = None
 
 
+class WriteMemberCreateRequest(WriteBaseRequest):
+    """新人:承担成员。isSelf 只在名单里还没有"本人"时生效(见 snapshot_mutator)。"""
+
+    name: str = Field(min_length=1, max_length=255)
+    # ARGB 显示色,对齐 mobile Members.color 的 int;不传则前端用默认色。
+    color: int | None = None
+    sortOrder: int | None = None
+    isSelf: bool = False
+    isActive: bool = True
+
+
+class WriteMemberUpdateRequest(WriteBaseRequest):
+    """改成员。isSelf 不接受变更 —— 本人只允许在手机端本地指定。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    color: int | None = None
+    sortOrder: int | None = None
+    isActive: bool | None = None
+
+
+class WorkspaceMemberOut(BaseModel):
+    """跨账本的承担成员读模型。/workspace/members 用。"""
+
+    syncId: str
+    name: str
+    color: int | None = None
+    sortOrder: int = 0
+    isSelf: bool = False
+    isActive: bool = True
+
+
 class AdminDeviceOut(BaseModel):
     id: str
     name: str

@@ -53,6 +53,7 @@ from .models import (
     UserAccountProjection,
     UserCategoryProjection,
     UserExchangeRateProjection,
+    UserMemberProjection,
     UserTagProjection,
 )
 from .services.category_icon import resolve_icon_by_name
@@ -61,11 +62,11 @@ from .time_utils import as_utc
 
 # 哪些 entity_type 可以走单条 change 的 projection 应用(其它 entity
 # 比如 ``ledger_snapshot`` 是 sync_changes 里的元数据行,不走这条路径)。
-INDIVIDUAL_ENTITY_TYPES = {"transaction", "account", "category", "tag", "budget", "ledger", "exchange_rate_override"}
+INDIVIDUAL_ENTITY_TYPES = {"transaction", "account", "category", "tag", "member", "budget", "ledger", "exchange_rate_override"}
 
 # user-global entity 类型白名单 —— 跟 mobile lib/cloud/sync/change_tracker.dart
 # 的 userGlobalEntityTypes 保持一致。push 路径按这个集合分流到 user-scope 应用。
-USER_GLOBAL_ENTITY_TYPES = {"account", "category", "tag", "exchange_rate_override"}
+USER_GLOBAL_ENTITY_TYPES = {"account", "category", "tag", "exchange_rate_override", "member"}
 
 
 # --------------------------------------------------------------------------- #
@@ -163,6 +164,19 @@ _USER_MERGE_SPECS: dict[str, _MergeSpec] = {
         ("name", "name"),
         ("color", "color"),
     ]),
+    # 承担成员。isSelf 的缺键补齐有意义(旧客户端只改名字时不丢"本人"标记);
+    # 但"已存在成员不接受 isSelf 变更"由 apply_user_change_to_projection 里的
+    # member 分支在 merge 之前剔除 payload 实现 —— 见该函数注释。
+    "member": _MergeSpec(UserMemberProjection, [
+        ("syncId", "sync_id"),
+        ("name", "name"),
+        ("color", "color"),
+        ("sortOrder", "sort_order"),
+        ("isSelf", "is_self"),
+        ("isActive", "is_active"),
+        ("createdAt", "created_at", _isoformat_or_none),
+        ("updatedAt", "updated_at", _isoformat_or_none),
+    ]),
 }
 
 
@@ -219,6 +233,7 @@ _USER_UPSERT_DISPATCH: dict[str, Callable] = {
     "category": projection.upsert_category,
     "tag": projection.upsert_tag,
     "exchange_rate_override": projection.upsert_exchange_rate_override,
+    "member": projection.upsert_member,
 }
 
 
@@ -331,6 +346,13 @@ def _delete_user_tag(db: Session, user_id: str, sync_id: str) -> None:
     )
 
 
+def _delete_user_member(db: Session, user_id: str, sync_id: str) -> None:
+    projection.delete_member(db, user_id=user_id, sync_id=sync_id)
+    _compact_entity_upsert_events(
+        db, user_id=user_id, entity_type="member", entity_sync_id=sync_id,
+    )
+
+
 def _delete_user_exchange_rate_override(db: Session, user_id: str, sync_id: str) -> None:
     projection.delete_exchange_rate_override(db, user_id=user_id, sync_id=sync_id)
     _compact_entity_upsert_events(
@@ -349,6 +371,7 @@ _USER_DELETE_DISPATCH: dict[str, Callable[[Session, str, str], None]] = {
     "category": _delete_user_category,
     "tag": _delete_user_tag,
     "exchange_rate_override": _delete_user_exchange_rate_override,
+    "member": _delete_user_member,
 }
 
 
@@ -682,6 +705,35 @@ def apply_user_change_to_projection(
         sync_id=sync_id,
         payload=payload,
     )
+
+    if change.entity_type == "member":
+        # P0-1 硬约束:isSelf 只在成员**新建**时生效。
+        #
+        # transactions.member_sync_id IS NULL 的语义就是"本人";一旦允许同步
+        # 修改 isSelf,历史交易的归属会整体从"前任本人"改判为"现任本人",
+        # 统计口径漂移且不可逆。所以已存在的成员收到 isSelf 变更一律忽略:
+        # 从 payload 里剔除后,下面的 merge 会从 existing 行补回原值。
+        existing_member = db.scalar(
+            select(UserMemberProjection).where(
+                UserMemberProjection.user_id == user_id,
+                UserMemberProjection.sync_id == sync_id,
+            )
+        )
+        if existing_member is not None:
+            payload.pop("isSelf", None)
+        elif payload.get("isSelf") is True:
+            # 新建成员:该 user 已经有人当"本人"时不抢占,降级为普通成员。
+            # 只有整份名单里还没有 self 时,新建的 isSelf=true 才被采纳。
+            has_self = db.scalar(
+                select(func.count())
+                .select_from(UserMemberProjection)
+                .where(
+                    UserMemberProjection.user_id == user_id,
+                    UserMemberProjection.is_self.is_(True),
+                )
+            )
+            if has_self:
+                payload["isSelf"] = False
 
     if change.entity_type in _USER_MERGE_SPECS:
         merged = merge_with_existing_user(

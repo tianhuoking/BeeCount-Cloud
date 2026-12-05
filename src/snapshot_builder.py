@@ -22,6 +22,7 @@ from .models import (
     SyncChange,
     UserAccountProjection,
     UserCategoryProjection,
+    UserMemberProjection,
     UserTagProjection,
 )
 
@@ -255,6 +256,38 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
             t["color"] = color
         tags.append(t)
 
+    # Members —— user-global per-user。承担成员名单全局共用、不按账本隔离,
+    # 与 accounts / categories / tags 同构。isSelf / isActive 必须显式带上:
+    # mutator 的"本人唯一"与"本人不可删"校验依赖它们。
+    members: list[dict[str, Any]] = []
+    mem_stmt = select(
+        UserMemberProjection.sync_id,
+        UserMemberProjection.name,
+        UserMemberProjection.color,
+        UserMemberProjection.sort_order,
+        UserMemberProjection.is_self,
+        UserMemberProjection.is_active,
+        UserMemberProjection.created_at,
+        UserMemberProjection.updated_at,
+    ).where(UserMemberProjection.user_id == user_id).order_by(
+        UserMemberProjection.sort_order.asc()
+    )
+    for sid, name, color, sort_order, is_self, is_active, created_at, updated_at in db.execute(mem_stmt).all():
+        m: dict[str, Any] = {
+            "syncId": sid,
+            "name": name or "",
+            "sortOrder": int(sort_order or 0),
+            "isSelf": bool(is_self),
+            "isActive": bool(is_active),
+        }
+        if color is not None:
+            m["color"] = int(color)
+        if created_at is not None:
+            m["createdAt"] = _to_iso_utc(created_at)
+        if updated_at is not None:
+            m["updatedAt"] = _to_iso_utc(updated_at)
+        members.append(m)
+
     # Budgets
     # mobile sync_engine._applyBudgetChange 用 payload['ledgerSyncId'] 解析本地
     # ledger int id(不像 tx 用 change.ledger_id 字段),所以 budget snapshot 必
@@ -297,6 +330,7 @@ def build(db: Session, ledger: Ledger) -> dict[str, Any]:
         "accounts": accounts,
         "categories": categories,
         "tags": tags,
+        "members": members,
         "budgets": budgets,
     }
 

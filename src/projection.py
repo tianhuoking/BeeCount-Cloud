@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from sqlalchemy import and_, delete, event, func, or_, select
+from sqlalchemy import and_, delete, event, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
@@ -31,6 +31,7 @@ from .models import (
     UserAccountProjection,
     UserCategoryProjection,
     UserExchangeRateProjection,
+    UserMemberProjection,
     UserTagProjection,
 )
 from .transaction_normalization import normalize_transaction_accounts
@@ -91,6 +92,27 @@ def _as_bool(v: Any, default: bool = True) -> bool:
     if isinstance(v, str):
         return v.strip().lower() in {"true", "1", "yes", "y", "t"}
     return default
+
+
+def _parse_dt_or_none(raw: Any):
+    """时间戳宽松解析:datetime / ISO 字符串 / None → datetime | None。
+
+    member 的 createdAt / updatedAt 从 mobile 来是 ISO 字符串,PG 的
+    DateTime(timezone=True) 不接受裸字符串,必须在这里转。
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return None
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
 
 
 def _parse_happened_at(raw: Any):
@@ -441,6 +463,55 @@ def upsert_tag(
     _upsert(db, UserTagProjection, ("user_id", "sync_id"), values)
 
 
+def upsert_member(
+    db: Session,
+    *,
+    user_id: str,
+    source_change_id: int,
+    payload: dict[str, Any],
+) -> None:
+    """user-global member upsert。PK=(user_id, sync_id)。
+
+    ``is_self`` 唯一性:写 True 之前必须在**同一事务**里先把该 user 其它行的
+    is_self 清成 False,否则 ``uq_user_member_self`` 部分唯一索引直接报错,
+    整批 apply 回滚。索引是最后防线,顺序在这里保证。(回填/新建路径同理)
+    """
+    sync_id = _as_str(payload.get("syncId"))
+    if sync_id is None:
+        return
+
+    is_self = _as_bool(payload.get("isSelf"), default=False)
+    if is_self:
+        db.execute(
+            update(UserMemberProjection)
+            .where(
+                UserMemberProjection.user_id == user_id,
+                UserMemberProjection.is_self.is_(True),
+                UserMemberProjection.sync_id != sync_id,
+            )
+            .values(is_self=False)
+        )
+
+    values = {
+        "user_id": user_id,
+        "sync_id": sync_id,
+        "name": _as_str(payload.get("name")),
+        # color 是 ARGB int;缺失保持 NULL(前端用默认色),不落 0。
+        "color": _as_int(payload.get("color"), default=None)
+        if payload.get("color") is not None
+        else None,
+        "sort_order": _as_int(payload.get("sortOrder"), default=0),
+        "is_self": is_self,
+        "is_active": _as_bool(payload.get("isActive"), default=True),
+        "created_at": _parse_dt_or_none(payload.get("createdAt")),
+        "updated_at": _parse_dt_or_none(payload.get("updatedAt")),
+        # 列非空:change_id 理论上有值,这里 0 兜底避免外围构造的对象(测试 /
+        # 回填)在 NOT NULL 上炸掉。
+        "source_change_id": source_change_id or 0,
+    }
+    _upsert(db, UserMemberProjection, ("user_id", "sync_id"), values)
+
+
 def upsert_budget(
     db: Session,
     *,
@@ -538,6 +609,20 @@ def delete_tag(db: Session, *, user_id: str, sync_id: str) -> None:
         delete(UserTagProjection).where(
             UserTagProjection.user_id == user_id,
             UserTagProjection.sync_id == sync_id,
+        )
+    )
+
+
+def delete_member(db: Session, *, user_id: str, sync_id: str) -> None:
+    """user-global member delete。PK=(user_id, sync_id)。
+
+    "本人"不可删除是**业务**约束(手机端 repository 会拦),这里不重复拦截:
+    apply 侧收到 delete 就执行,避免一条脏 change 让整批 pull 反复失败。
+    """
+    db.execute(
+        delete(UserMemberProjection).where(
+            UserMemberProjection.user_id == user_id,
+            UserMemberProjection.sync_id == sync_id,
         )
     )
 

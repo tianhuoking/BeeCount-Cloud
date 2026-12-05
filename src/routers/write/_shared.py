@@ -61,6 +61,8 @@ from ...schemas import (
     WriteEntityDeleteRequest,
     WriteLedgerCreateRequest,
     WriteLedgerMetaUpdateRequest,
+    WriteMemberCreateRequest,
+    WriteMemberUpdateRequest,
     WriteTagCreateRequest,
     WriteTagUpdateRequest,
     WriteTransactionCreateRequest,
@@ -74,17 +76,20 @@ from ...snapshot_mutator import (
     create_account,
     create_budget,
     create_category,
+    create_member,
     create_tag,
     create_transaction,
     delete_account,
     delete_budget,
     delete_category,
+    delete_member,
     delete_tag,
     delete_transaction,
     ensure_snapshot_v2,
     update_account,
     update_budget,
     update_category,
+    update_member,
     update_tag,
     update_transaction,
 )
@@ -140,11 +145,13 @@ _USER_PROJECTION_UPSERTERS: dict[str, Any] = {
     "account": projection.upsert_account,
     "category": projection.upsert_category,
     "tag": projection.upsert_tag,
+    "member": projection.upsert_member,
 }
 _USER_PROJECTION_DELETERS: dict[str, Any] = {
     "account": projection.delete_account,
     "category": projection.delete_category,
     "tag": projection.delete_tag,
+    "member": projection.delete_member,
 }
 _LEDGER_PROJECTION_UPSERTERS: dict[str, Any] = {
     "transaction": projection.upsert_tx,
@@ -399,6 +406,12 @@ def _emit_entity_diffs(
     _diff_entity_list(db, ledger, current_user, device_id, now,
                       prev.get("tags") or [], next_snapshot.get("tags") or [],
                       "tag", emitted_ids)
+    # member 是 user-global,必须排在 transaction 之前 —— mobile 逐条 apply 时
+    # 交易的 memberId 要靠它解析本地 id。M1 阶段 tx 还不带 memberId,顺序先
+    # 摆正,M2 加字段时不至于踩空。
+    _diff_entity_list(db, ledger, current_user, device_id, now,
+                      prev.get("members") or [], next_snapshot.get("members") or [],
+                      "member", emitted_ids)
 
     # Rename cascade via SQL batch,放在 tx diff 之前 —— 保证 tx diff 跳过的
     # cascade 行已经被刷新过。user-global 重构后 rename_cascade_* 按 user_id
@@ -953,7 +966,7 @@ async def _commit_write(
         snapshot = snapshot_builder.build(db, ledger)
         # Shallow-per-entity copy for diffing(mutator 会原地改 items[i] 等)
         prev_snapshot = {**snapshot}
-        for _k in ("items", "accounts", "categories", "tags", "budgets"):
+        for _k in ("items", "accounts", "categories", "tags", "members", "budgets"):
             arr = snapshot.get(_k)
             if isinstance(arr, list):
                 prev_snapshot[_k] = [dict(e) if isinstance(e, dict) else e for e in arr]
@@ -1099,6 +1112,7 @@ def _diff_user_global_for_shared_resource(
         ("categories", "category"),
         ("accounts", "account"),
         ("tags", "tag"),
+        ("members", "member"),
     ):
         prev_map = {e["syncId"]: e for e in (prev.get(key) or []) if "syncId" in e}
         next_map = {e["syncId"]: e for e in (next.get(key) or []) if "syncId" in e}
@@ -1293,6 +1307,8 @@ __all__ = [
     'WriteEntityDeleteRequest',
     'WriteLedgerCreateRequest',
     'WriteLedgerMetaUpdateRequest',
+    'WriteMemberCreateRequest',
+    'WriteMemberUpdateRequest',
     'WriteTagCreateRequest',
     'WriteTagUpdateRequest',
     'WriteTransactionCreateRequest',
@@ -1305,17 +1321,20 @@ __all__ = [
     'create_account',
     'create_budget',
     'create_category',
+    'create_member',
     'create_tag',
     'create_transaction',
     'delete_account',
     'delete_budget',
     'delete_category',
+    'delete_member',
     'delete_tag',
     'delete_transaction',
     'ensure_snapshot_v2',
     'update_account',
     'update_budget',
     'update_category',
+    'update_member',
     'update_tag',
     'update_transaction',
     'logger',

@@ -844,6 +844,114 @@ def delete_tag(snapshot: dict, tag_id: str, payload: dict | None = None) -> dict
 
 
 # ============================================================================
+# Members —— 承担成员(user-global,不按账本隔离)
+#
+# 与 tag 的差别:
+#   - isSelf 只在**新建**时采纳,已存在成员的 isSelf 变更一律忽略。理由:
+#     transactions.member_sync_id IS NULL 的语义是"本人",允许改 isSelf 会让
+#     历史交易归属整体改判。
+#   - 整份名单里已经有人当"本人"时,新建 isSelf=true 会被降级成普通成员。
+#   - 本人不可停用、不可删除。
+# ============================================================================
+
+
+def _member_bool(raw: object, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"true", "1", "yes", "y", "t"}
+    return default
+
+
+def create_member(snapshot: dict, payload: dict) -> tuple[dict, str]:
+    target = ensure_snapshot_v2(snapshot)
+    members = _ensure_list(target, "members")
+    name = _normalize_name(payload.get("name"))
+    if any(
+        str(row.get("name", "")).strip().lower() == name.lower() for row in members
+    ):
+        raise ValueError("write validation failed: duplicated member")
+
+    has_self = any(_member_bool(row.get("isSelf")) for row in members)
+    is_self = _member_bool(payload.get("isSelf")) and not has_self
+
+    sort_order = payload.get("sortOrder")
+    if not isinstance(sort_order, int) or isinstance(sort_order, bool):
+        sort_order = max(
+            (
+                row.get("sortOrder")
+                if isinstance(row.get("sortOrder"), int)
+                and not isinstance(row.get("sortOrder"), bool)
+                else 0
+                for row in members
+            ),
+            default=-1,
+        ) + 1
+
+    sync_id = _new_sync_id("member")
+    item: dict = {
+        "syncId": sync_id,
+        "name": name,
+        "sortOrder": sort_order,
+        "isSelf": is_self,
+        "isActive": _member_bool(payload.get("isActive"), default=True),
+    }
+    if payload.get("color") is not None:
+        item["color"] = payload.get("color")
+    _mark_entity_actor(item, payload, create=True)
+    members.append(item)
+    return target, sync_id
+
+
+def update_member(snapshot: dict, member_id: str, payload: dict) -> dict:
+    target = ensure_snapshot_v2(snapshot)
+    members = _ensure_list(target, "members")
+    _, member = _find_by_sync_id(members, member_id, expected_prefix="member")
+    _assert_actor_can_modify(member, payload)
+
+    if "name" in payload:
+        new_name = _normalize_name(payload.get("name"))
+        if any(
+            str(row.get("syncId")) != member_id
+            and str(row.get("name", "")).strip().lower() == new_name.lower()
+            for row in members
+        ):
+            raise ValueError("write validation failed: duplicated member")
+        member["name"] = new_name
+    if "color" in payload:
+        member["color"] = payload.get("color")
+    if isinstance(payload.get("sortOrder"), int) and not isinstance(
+        payload.get("sortOrder"), bool
+    ):
+        member["sortOrder"] = payload["sortOrder"]
+    if "isActive" in payload:
+        next_active = _member_bool(payload.get("isActive"), default=True)
+        if _member_bool(member.get("isSelf")) and not next_active:
+            raise ValueError(
+                "write validation failed: self member cannot be deactivated"
+            )
+        member["isActive"] = next_active
+    # isSelf 变更一律忽略:本人只允许在本地手动指定,不跨端同步。
+    _mark_entity_actor(member, payload, create=False)
+    return target
+
+
+def delete_member(snapshot: dict, member_id: str, payload: dict | None = None) -> dict:
+    target = ensure_snapshot_v2(snapshot)
+    members = _ensure_list(target, "members")
+    idx, member = _find_by_sync_id(members, member_id, expected_prefix="member")
+    _assert_actor_can_modify(member, payload or {})
+    if _member_bool(member.get("isSelf")):
+        raise ValueError("write validation failed: self member cannot be deleted")
+    members.pop(idx)
+    return target
+
+
+# ============================================================================
 # Budgets —— 跟 mobile lib/data/db.dart Budget 表对齐:type / categoryId /
 # amount / period / startDay / enabled。snapshot 用 driftCamel(categoryId,
 # startDay)。type='total' 在每个账本只允许一条;'category' 同一 categoryId
