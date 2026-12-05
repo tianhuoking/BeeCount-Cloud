@@ -20,6 +20,7 @@ export const APP_SECTIONS: AppSection[] = [
   'tags',
   'budgets',
   'reimbursements',
+  'members',
   'ledgers',
   'overview',
   'settings-profile',
@@ -96,6 +97,8 @@ function parseRootSection(parts: string[]): AppSection {
       return 'budgets'
     case 'reimbursements':
       return 'reimbursements'
+    case 'members':
+      return 'members'
     case 'ledgers':
       return 'ledgers'
     case 'overview':
@@ -141,6 +144,8 @@ function parseLegacyLedgerSection(parts: string[]): AppSection {
       return 'budgets'
     case 'reimbursements':
       return 'reimbursements'
+    case 'members':
+      return 'members'
     case 'overview':
       return 'overview'
     case 'settings/profile':
@@ -197,6 +202,7 @@ export function parseRoute(pathname: string): AppRoute {
     parts[1] === 'tags' ||
     parts[1] === 'budgets' ||
     parts[1] === 'reimbursements' ||
+    parts[1] === 'members' ||
     parts[1] === 'overview'
   ) {
     return { kind: 'app', ledgerId: '', section: parseRootSection(parts.slice(1)) }
@@ -236,6 +242,8 @@ export function routePath(route: AppRoute): string {
       return '/app/budgets'
     case 'reimbursements':
       return '/app/reimbursements'
+    case 'members':
+      return '/app/members'
     case 'ledgers':
       return '/app/ledgers'
     case 'overview':

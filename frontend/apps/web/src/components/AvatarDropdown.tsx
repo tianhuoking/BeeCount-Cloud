@@ -150,6 +150,15 @@ export function AvatarDropdown({
           >
             {t('nav.reimbursements')}
           </MenuButton>
+          {/* 承担成员名单(M5-4):跟报销同属"工具"。名单是 user-global 的,
+              入口放这里而不是账本设置里,避免被误认为账本级配置。 */}
+          <MenuButton
+            icon={Users}
+            active={currentSection === 'members'}
+            onClick={() => onNavigate('members')}
+          >
+            {t('nav.members')}
+          </MenuButton>
           <MenuButton
             icon={BookOpen}
             active={currentSection === 'ledgers'}
